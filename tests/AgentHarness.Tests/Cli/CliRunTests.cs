@@ -1,7 +1,8 @@
 using AgentHarness.Adapters.SessionStorage;
-using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Cli.Hosting;
-using AgentHarness.Core.Domain;
+using AgentHarness.Cli.Configuration;
+using AgentHarness.Composition;
+using AgentHarness.Domain;
 using AgentHarness.Tests.Models;
 using Xunit;
 
@@ -9,6 +10,132 @@ namespace AgentHarness.Tests.Cli;
 
 public class CliRunTests
 {
+    [Fact]
+    public async Task RejectSessionMismatchBeforeWritingState()
+    {
+        string root = Directory.CreateTempSubdirectory().FullName;
+
+        try
+        {
+            string workspace = Directory.CreateDirectory(Path.Combine(root, "workspace")).FullName;
+
+            string home = Directory.CreateDirectory(Path.Combine(root, "state")).FullName;
+
+            var factory = new RuntimeFactory(new(workspace, home, new(), new(), []));
+
+            await using var session = await factory.ComposeAsync("first", RecordedResponses.From([new("ready")]), default);
+
+            var runner = session.Runner;
+
+            await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(new("other", "test")));
+
+            await Assert.ThrowsAsync<ArgumentException>(() => runner.ResumeAsync("other"));
+
+            Assert.False(Directory.Exists(Path.Combine(home, "runs", "other")));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public async Task ClaimWithoutCommandEvidenceCannotPassRequiredCheck()
+    {
+        var root = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            string workspace = root.CreateSubdirectory("workspace").FullName;
+
+            string home = root.CreateSubdirectory("state").FullName;
+
+            var cli = new CliWorkspace(new()
+            {
+                ["check"] = "dotnet test"
+            }, ["run", "Run tests"]);
+
+            var model = RecordedResponses.From([new("All tests passed.")]);
+
+            int code = await cli.RunWorkspace(workspace, home, [], model, new Limits(), default);
+
+            Assert.NotEqual(0, code);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task ExtendTurnBudgetWithoutResettingHistory()
+    {
+        var root = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            var workspace = root.CreateSubdirectory("work").FullName;
+
+            var home = root.CreateSubdirectory("state").FullName;
+
+            var model = RecordedResponses.From([new("finished")]);
+
+            var cli = new CliWorkspace(new()
+            {
+                ["id"] = "task"
+            }, ["run", "reply"]);
+
+            Assert.Equal(1, await cli.RunWorkspace(workspace, home, [], model, new(Turns: 0), default));
+
+            var (options, words) = Options.Parse(["resume", "task", "--add-turns", "1"]);
+
+            var resume = new CliWorkspace(options, words);
+
+            Assert.Equal(0, await resume.RunWorkspace(workspace, home, [], model, new(), default));
+
+            var state = await new Sessions(Path.Combine(home, "runs")).LoadAsync("task", default);
+
+            Assert.Equal(1, state!.Request.Limits!.Turns);
+
+            Assert.Equal("finished", state.Answer);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task InjectedSkillCatalogProtectsItsOwnRoots()
+    {
+        var root = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            var workspace = root.CreateSubdirectory("workspace");
+
+            var catalog = RuntimeFactory.CreateSkills([workspace.CreateSubdirectory("skills").FullName]);
+
+            var runtime = new RuntimeOptions(workspace.FullName, root.CreateSubdirectory("home").FullName, new(Profile.Project), new(), []);
+
+            var call = new Call("write_file", """{"path":"skills/untrusted","content":"test"}""");
+
+            var model = RecordedResponses.From([new(Call: call), new("done")]);
+
+            await using var session = await new RuntimeFactory(runtime, catalog).ComposeAsync("safe", model, default);
+
+            var state = await session.Runner.RunAsync(new("safe", "save"));
+
+            Assert.Equal(1, state.Metrics.Denials);
+
+            Assert.False(File.Exists(Path.Combine(workspace.FullName, "skills", "untrusted")));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
     [Fact]
     public async Task DirectAnswerCompletesWithoutRequiringAPlan()
     {
@@ -29,9 +156,9 @@ public class CliRunTests
 
             var model = RecordedResponses.From([new("READY"), new("READY")]);
 
-            int code = await cli.RunWorkspace(workspace, home, new Skills([]), model, new Limits(), default);
+            int code = await cli.RunWorkspace(workspace, home, [], model, new Limits(), default);
 
-            var state = await new Sessions(Path.Combine(home, "sessions")).LoadAsync("direct", default);
+            var state = await new Sessions(Path.Combine(home, "runs")).LoadAsync("direct", default);
 
             Assert.Equal(0, code);
 

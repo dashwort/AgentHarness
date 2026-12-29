@@ -1,8 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Net.Http.Json;
 using System.Text.Json;
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Adapters.Models.Providers;
 
@@ -94,13 +94,13 @@ public sealed class AnthropicModel(HttpClient http, Capabilities caps, Uri endpo
                 continue;
             }
 
-            bool position = input.ToolCallIndices.IsDefault || input.ToolCallIndices.Contains(i);
+            bool position = input.ToolCallIndices.Contains(i);
 
             bool pair = message.Role == "assistant" && i + 1 < input.Messages.Length;
 
             if (position && pair)
             {
-                var call = HttpModel.ParseToolPair(message, input.Messages[i + 1]);
+                var call = ChatRequest.ParseToolPair(message, input.Messages[i + 1]);
 
                 if (call != null)
                 {

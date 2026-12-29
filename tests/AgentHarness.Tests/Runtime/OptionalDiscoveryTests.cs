@@ -1,9 +1,9 @@
-using AgentHarness.Adapters.CodeExecution;
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Runtime;
@@ -25,7 +25,7 @@ public class OptionalDiscoveryTests
 
             var model = new OptionalDiscoveryModel();
 
-            var runner = new AgentRunner(model, tools, tools, policy, new RunnerStore(), new ContextManager());
+            var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
             var state = await runner.RunAsync(new("optional", "Inspect the file."));
 

@@ -1,19 +1,17 @@
-using AgentHarness.Adapters.CodeExecution;
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Adapters.SessionStorage;
 
 /// <summary>Routes task extension operations through the existing permission and execution adapters.</summary>
-public sealed class TaskTools : IToolRegistry, IToolExecutor, IPermissionPolicy, IPolicyBound
+public sealed class TaskTools : IToolSet
 {
     private readonly Toolbox _base;
     private readonly Toolbox _private;
-    private readonly Policy _policy;
     private readonly SessionExtensions _extensions;
     private readonly Dictionary<string, string> _files = new()
     {
@@ -23,23 +21,18 @@ public sealed class TaskTools : IToolRegistry, IToolExecutor, IPermissionPolicy,
     };
 
     /// <summary>Creates task tools scoped to a session.</summary>
-    public TaskTools(Toolbox workspace, Policy policy, SessionExtensions extensions)
+    public TaskTools(Toolbox workspace, SessionExtensions extensions)
     {
-        if (!ReferenceEquals(workspace.Guard, policy))
-        {
-            throw new ArgumentException("Task tools require the workspace policy.");
-        }
-
         _base = workspace;
 
-        _policy = policy;
+        var policy = workspace.Guard;
 
         _extensions = extensions;
 
         var privatePolicy = new Policy(extensions.Root, policy.Settings,
             (call, token) => policy.ConfirmAsync(call with { Name = TaskToolNames.Write }, token));
 
-        _private = new Toolbox(extensions.Root, new Skills([]), privatePolicy, pageSize: workspace.PageSize);
+        _private = new Toolbox(extensions.Root, new Skills([]), privatePolicy, output: new OutputStore(pageSize: workspace.PageSize));
 
         var definitions = _files.Where(pair => workspace.Includes(pair.Value) && workspace.Selected(pair.Key)).Select(pair =>
         {
@@ -64,58 +57,15 @@ public sealed class TaskTools : IToolRegistry, IToolExecutor, IPermissionPolicy,
         get;
     }
 
-    /// <summary>Gets the policy enforced by this routed executor.</summary>
-    public IPermissionPolicy Guard => this;
-
-    /// <summary>Gets the unchanged workspace permission summary.</summary>
-    public string Summary => _policy.Summary;
-
-    /// <summary>Checks ordinary calls using the workspace policy. Task calls are checked by their routed adapters.</summary>
-    public ValueTask<bool> AllowAsync(Call call, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-
-        if (call.Name == BuiltinToolNames.ApplyPatch)
-        {
-            call = call with
-            {
-                Name = BuiltinToolNames.EditFile
-            };
-        }
-
-        if (!Tools.Any(t => t.Name == call.Name))
-        {
-            var disabled = ValueTask.FromResult(false);
-
-            return disabled;
-        }
-
-        if (IsTask(call.Name))
-        {
-            var taskAllowed = ValueTask.FromResult(true);
-
-            return taskAllowed;
-        }
-
-        var allowed = _policy.AllowAsync(call, token);
-
-        return allowed;
-    }
+    /// <inheritdoc/>
+    public string Summary => _base.Summary;
 
     /// <summary>Executes a task call or delegates to the workspace.</summary>
     public async ValueTask<Output> ExecuteAsync(Call call, CancellationToken token)
     {
-        if (call.Name == BuiltinToolNames.ApplyPatch)
-        {
-            call = call with
-            {
-                Name = BuiltinToolNames.EditFile
-            };
-        }
-
         if (!Tools.Any(t => t.Name == call.Name))
         {
-            Output disabled = new("Tool is unavailable or disabled.", true, Denied: true);
+            var disabled = Output.Invalid("Tool is unavailable or disabled.", denied: true);
 
             return disabled;
         }
@@ -143,7 +93,8 @@ public sealed class TaskTools : IToolRegistry, IToolExecutor, IPermissionPolicy,
 
             result = result with
             {
-                Text = result.Text + "\n" + string.Join("\n", lines)
+                Text = result.Text + "\n" + string.Join("\n", lines),
+                Discovered = [.. result.Discovered, .. Tools.Where(t => IsTask(t.Name)).Select(t => t.Name)]
             };
         }
 

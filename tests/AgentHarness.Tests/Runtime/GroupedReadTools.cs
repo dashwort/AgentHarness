@@ -1,9 +1,10 @@
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Protocol;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Tests.Runtime;
 
-sealed class GroupedReadTools : IToolRegistry, IToolExecutor, IPermissionPolicy
+sealed class GroupedReadTools : IToolSet
 {
     public List<string> Paths { get; } = [];
 
@@ -21,17 +22,15 @@ sealed class GroupedReadTools : IToolRegistry, IToolExecutor, IPermissionPolicy
 
     public IReadOnlyList<Tool> Tools => [new(BuiltinToolNames.ReadFile, "read", Initial: true), new(BuiltinToolNames.WriteFile, "write", Initial: true)];
 
-    public ValueTask<bool> AllowAsync(Call call, CancellationToken token)
-    {
-        bool allowed = call.Get("path") != DeniedPath;
-
-        var result = ValueTask.FromResult(allowed);
-
-        return result;
-    }
-
     public ValueTask<Output> ExecuteAsync(Call call, CancellationToken token)
     {
+        if (call.Get("path") == DeniedPath)
+        {
+            var denied = ValueTask.FromResult(new Output("Denied by permission policy.", true, Denied: true));
+
+            return denied;
+        }
+
         Paths.Add(call.Require("path"));
 
         string contents = "contents";

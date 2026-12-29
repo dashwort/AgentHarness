@@ -1,6 +1,7 @@
+using AgentHarness.Protocol;
 using AgentHarness.Tests.Models;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Runtime;
@@ -16,7 +17,7 @@ public class RunnerTests
 
         var store = new RunnerStore();
 
-        var runner = new AgentRunner(model, tools, tools, new RunnerPolicy(), store, new ContextManager());
+        var runner = new AgentRunner(model, tools, store, new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var result = await runner.RunAsync(new Request("one", "count"));
 
@@ -29,9 +30,33 @@ public class RunnerTests
             Pending = new Call("count")
         };
 
-        Assert.Equal(Reason.AmbiguousAction, (await runner.ResumeAsync("one")).Stop);
+        var resumed = await runner.ResumeAsync("one");
+
+        Assert.Equal(Reason.AmbiguousAction, resumed.Stop);
+
+        Assert.Equal(TaskOutcome.Blocked, resumed.Outcome);
 
         Assert.Equal(2, tools.Count);
+    }
+
+    [Fact]
+    public async Task ExceptionAfterEffectLeavesActionPendingUntilResolved()
+    {
+        var tools = new RunnerCounter { ThrowAfterEffect = true };
+
+        var store = new RunnerStore();
+
+        var runner = new AgentRunner(new RunnerLoopModel(), tools, store, new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
+
+        var result = await runner.RunAsync(new Request("uncertain", "count"));
+
+        Assert.Equal(Reason.AmbiguousAction, result.Stop);
+
+        Assert.Equal("count", store.State!.Pending?.Name);
+
+        Assert.Equal(TaskOutcome.Blocked, (await runner.ResumeAsync("uncertain")).Outcome);
+
+        Assert.Equal(1, tools.Count);
     }
 
     [Fact]
@@ -45,7 +70,7 @@ public class RunnerTests
 
         var tools = new RunnerCounter { Constant = true };
 
-        var runner = new AgentRunner(model, tools, tools, new RunnerPolicy(), new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var result = await runner.RunAsync(new Request("cycle", "count"));
 

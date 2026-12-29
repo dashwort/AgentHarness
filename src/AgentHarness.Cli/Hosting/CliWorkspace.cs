@@ -1,29 +1,40 @@
-using AgentHarness.Adapters.CodeExecution;
-using AgentHarness.Adapters.Models;
-using AgentHarness.Adapters.Security;
-using AgentHarness.Adapters.SessionStorage;
-using AgentHarness.Adapters.SkillCatalog;
-using AgentHarness.Adapters.Tools;
+using AgentHarness.Ports.Inbound;
+using AgentHarness.Composition;
+using AgentHarness.Protocol;
 using AgentHarness.Cli.Configuration;
 using AgentHarness.Cli.Localization;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Cli.Hosting;
 
 internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, List<string> initialWords)
     : CliSettings(initialOptions, initialWords)
 {
-    public async Task<int> RunWorkspace(string root, string home, Skills skills, IModelProvider? model,
+    public async Task<int> RunWorkspace(string root, string home, IReadOnlyList<string> roots, IModelProvider? model,
         Limits limits, CancellationToken token)
     {
         var settings = CreatePermissions();
 
-        var policy = new Policy(root, settings, Confirmation(), skills.Roots);
-
-        if (PrintCatalog(skills))
+        var runtime = new RuntimeOptions(root, home, settings, limits, roots)
         {
+            Confirm = Confirmation(),
+            McpProgram = options.GetValueOrDefault("mcp")
+        };
+
+        var factory = new RuntimeFactory(runtime);
+
+        if (IsList("skills"))
+        {
+            Print(factory.Skills);
+
+            return 0;
+        }
+
+        if (IsList("tools"))
+        {
+            Print(await factory.ListToolsAsync(token));
+
             return 0;
         }
 
@@ -34,35 +45,11 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
             id = words[1];
         }
 
-        var sessions = new Sessions(Path.Combine(home, "sessions"));
-
-        var hosts = await DiscoverHosts(root, policy, token);
-
-        string? folder = null;
-
-        if (words[0] != "tools")
-        {
-            folder = sessions.Folder(id);
-        }
-
-        var tools = new Toolbox(root, skills, policy, hosts, folder, limits.ReadPageSize());
-
-        var extensions = new SessionExtensions(folder ?? Path.Combine(home, "sessions", "catalog"));
-
-        var taskTools = new TaskTools(tools, policy, extensions);
-
-        if (IsList("tools"))
-        {
-            Print(taskTools.Tools);
-
-            return 0;
-        }
-
         ArgumentNullException.ThrowIfNull(model);
 
-        var context = new WorkspaceContext(root, new TaskContext(new ContextManager(), extensions, taskTools));
+        await using var session = await factory.ComposeAsync(id, model, token);
 
-        var runner = new AgentRunner(model, taskTools, taskTools, taskTools, sessions, context, sessions, extensions);
+        var runner = session.Runner;
 
         var result = await RunAgent(runner, id, limits, token);
 
@@ -77,7 +64,7 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
     {
         int code = result.Stop switch
         {
-            Reason.Completed => 0,
+            Reason.Completed when result.Outcome is TaskOutcome.Answered or TaskOutcome.Verified or TaskOutcome.Unverified => 0,
             Reason.Cancelled => 130,
             Reason.AmbiguousAction => 3,
             _ => 1
@@ -90,46 +77,12 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
     {
         string mode = Get("access", "ReadOnly");
 
-        bool legacyFull = mode == "LegacyFullAccess";
-
-        if (legacyFull)
-        {
-            bool trusted = Get("execution", "Disabled").Equals("Trusted", StringComparison.OrdinalIgnoreCase);
-
-            bool granted = LegacyHostGranted();
-
-            if (!trusted || !granted)
-            {
-                throw new ArgumentException("Legacy full access cannot be preserved. Select --access Project or explicitly select --access FullAccess.");
-            }
-
-            mode = "FullAccess";
-        }
-
-        if (IsLegacyMode(mode))
-        {
-            if (!CanMigrateExecution())
-            {
-                throw new ArgumentException("Legacy execution was retired. Select --access Project to request host commands.");
-            }
-
-            bool review = IsReviewMode(mode);
-
-            var migrated = new Permissions(Profile.Project, !Flag("no-filesystem"), CommandsEnabled: false,
-                ReviewFiles: review || Flag("review-files"));
-
-            return migrated;
-        }
-
-        if (!Enum.TryParse<Profile>(mode, true, out var profile) || !Enum.IsDefined(profile) || int.TryParse(mode, out _))
+        if (!Enum.GetNames<Profile>().Contains(mode, StringComparer.OrdinalIgnoreCase))
         {
             throw new ArgumentException("Choose ReadOnly, Project or FullAccess.");
         }
 
-        if (!legacyFull && options.ContainsKey("execution"))
-        {
-            throw new ArgumentException("The execution option was retired. Select an access level.");
-        }
+        var profile = Enum.Parse<Profile>(mode, true);
 
         if (profile == Profile.FullAccess && Flag("no-filesystem"))
         {
@@ -159,55 +112,9 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
         return settings;
     }
 
-    private bool LegacyHostGranted()
-    {
-        bool tools = Flag("network") && Flag("git-push") && Flag("external-messaging");
-
-        bool granted = tools && !Flag("no-filesystem");
-
-        return granted;
-    }
-
-    private static bool IsLegacyMode(string mode)
-    {
-        bool legacy = new[] { "Ask", "Workspace", "Unattended", "Interactive" }.Contains(mode, StringComparer.OrdinalIgnoreCase);
-
-        return legacy;
-    }
-
-    private bool CanMigrateExecution()
-    {
-        string execution = Get("execution", "Disabled");
-
-        bool supported = execution.Equals("Disabled", StringComparison.OrdinalIgnoreCase) ||
-            execution.Equals("Managed", StringComparison.OrdinalIgnoreCase);
-
-        return supported;
-    }
-
-    private static bool IsReviewMode(string mode)
-    {
-        bool review = mode.Equals("Ask", StringComparison.OrdinalIgnoreCase) ||
-            mode.Equals("Interactive", StringComparison.OrdinalIgnoreCase);
-
-        return review;
-    }
-
-    bool PrintCatalog(Skills skills)
-    {
-        if (IsList("skills"))
-        {
-            Print(((ISkillCatalog)skills).Skills);
-
-            return true;
-        }
-
-        return false;
-    }
-
     bool IsList(string kind)
     {
-        bool matches = words[0] == kind && words[1] == "list";
+        bool matches = words.Count == 2 && words[0] == kind && words[1] == "list";
 
         return matches;
     }
@@ -245,7 +152,7 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
                 return false;
             }
 
-            Console.Error.WriteLine(HostCommand.Preview(call));
+            Console.Error.WriteLine(CommandPreview.Describe(call));
 
             string expected = RunOnceAnswer(call);
 
@@ -263,25 +170,21 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
         return approved;
     }
 
-    async Task<IReadOnlyList<HostTool>> DiscoverHosts(string root, Policy policy, CancellationToken token)
-    {
-        if (!options.TryGetValue("mcp", out var program))
-        {
-            IReadOnlyList<HostTool> discoverHostsResult = [];
-
-            return discoverHostsResult;
-        }
-
-        var hosts = await new LocalMcp(root, policy, program, []).DiscoverAsync(token);
-
-        return hosts;
-    }
-
-    async Task<State> RunAgent(AgentRunner runner, string id, Limits limits, CancellationToken token)
+    async Task<State> RunAgent(IAgentRunner runner, string id, Limits limits, CancellationToken token)
     {
         if (words[0] == "run" && words.Count >= 2)
         {
             var request = new Request(id, string.Join(" ", words.Skip(1)), limits);
+
+            if (options.TryGetValue("check", out var command))
+            {
+                ArgumentException.ThrowIfNullOrWhiteSpace(command);
+
+                request = request with
+                {
+                    Requirements = [new(command)]
+                };
+            }
 
             var result = await runner.RunAsync(request, token);
 
@@ -290,12 +193,36 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
 
         if (words[0] == "resume")
         {
+            if (options.Keys.Any(key => key.StartsWith("add-") || key == "recover"))
+            {
+                var recovered = await runner.RecoverAsync(id, Recovery(), token);
+
+                return recovered;
+            }
+
             var result = await runner.ResumeAsync(id, token);
 
             return result;
         }
 
         throw new ArgumentException(CliText.Get("ExpectedRunCommand"));
+    }
+
+    private RecoveryDecision Recovery()
+    {
+        var name = Get("recover", "Extend");
+
+        if (!Enum.GetNames<RecoveryAction>().Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Choose Extend, Retry, Reconcile, Unblock or Abandon.");
+        }
+
+        var action = Enum.Parse<RecoveryAction>(name, true);
+
+        var decision = new RecoveryDecision(action, Get("explanation", ""), Number("add-turns", 0),
+            Number("add-actions", 0), Number("add-tokens", 0), Price("add-cost") ?? 0);
+
+        return decision;
     }
 
     void WriteResult(string id, State result)
@@ -313,6 +240,8 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
             {
                 id,
                 result.Stop,
+                result.Outcome,
+                outstanding = CompletionEvaluator.Outstanding(result),
                 result.Answer,
                 result.Metrics,
                 guidance
@@ -323,7 +252,12 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
 
         Console.WriteLine(result.Answer);
 
-        Console.Error.WriteLine($"{id} {result.Stop}");
+        Console.Error.WriteLine($"{id} {result.Stop} {result.Outcome}");
+
+        foreach (var check in CompletionEvaluator.Outstanding(result))
+        {
+            Console.Error.WriteLine($"Outstanding check: {check.Command}");
+        }
 
         if (guidance != null)
         {

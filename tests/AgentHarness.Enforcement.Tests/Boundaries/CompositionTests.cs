@@ -19,18 +19,12 @@ public sealed class CompositionTests
 
         var hosts = new[] { "AgentHarness.Cli" };
 
-        var wiringFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "AgentHarness.Cli/Hosting/CliApplication.cs",
-            "AgentHarness.Cli/Hosting/CliWorkspace.cs"
-        };
-
         var sources = hosts.SelectMany(host =>
             Directory.EnumerateFiles(Path.Combine(root, "src", host), "*.cs", SearchOption.AllDirectories)
                 .Where(file => !file.Split(Path.DirectorySeparatorChar).Any(part => part is "obj" or "bin"))
                 .Select(file => (File: Path.GetRelativePath(Path.Combine(root, "src"), file).Replace('\\', '/'),
                     Text: File.ReadAllText(file))))
-            .Where(source => !wiringFiles.Contains(source.File));
+            .ToArray();
 
         Assert.Empty(CompositionBoundary.FindConstructions(sources));
     }

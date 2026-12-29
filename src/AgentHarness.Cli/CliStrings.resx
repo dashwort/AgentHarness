@@ -14,8 +14,10 @@
   </resheader>
   <data name="Help" xml:space="preserve">
     <value>AgentHarness (.NET 10)
-  run "objective" --provider ollama --model qwen3.5:9b [--workspace DIR] [--access ReadOnly|Project|FullAccess] [--json]
+  run "objective" --provider ollama --model qwen3.5:9b [--workspace DIR] [--access ReadOnly|Project|FullAccess] [--check "exact command"] [--json]
   resume ID --provider ollama --model qwen3.5:9b [same workspace and permissions]
+  Recovery on resume: --recover Extend|Retry|Reconcile|Unblock|Abandon [--explanation TEXT]
+  Additional budgets: --add-turns N --add-actions N --add-tokens N --add-cost AMOUNT
   tools list | skills list | models list
 Providers: Studio default (initially Ollama). ollama, openai, anthropic, gemini, openrouter, groq, mistral, deepseek, xai, compatible. Use --model or the saved model.
 Limits: --turns --actions --tokens --seconds --context --window --output --tool-chars

@@ -1,7 +1,7 @@
+using AgentHarness.Protocol;
 using System.Net;
 using AgentHarness.Adapters.Models;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Models;
@@ -40,6 +40,28 @@ public class ResponsesReplayTests
         Assert.DoesNotContain("opaque-failed", handler.Body);
 
         Assert.Contains("call-success", handler.Body);
+    }
+
+    [Fact]
+    public async Task AssistantExamplesDoNotBecomeToolCallsWithoutExplicitIndices()
+    {
+        using var handler = new ResponsesSequenceHandler(Stream("end", true));
+
+        using var http = new HttpClient(handler);
+
+        var model = new OpenAiResponsesModel(http, new("test"), new("https://api.openai.com/v1"));
+
+        var example = Wire.Encode(new Call("read_file", "{}"));
+
+        var input = new ModelInput([new("assistant", example), new("user", "What does that mean?")], [], 100);
+
+        await foreach (var _ in model.StreamAsync(input, default))
+        {
+        }
+
+        Assert.DoesNotContain("function_call_output", handler.Body);
+
+        Assert.Contains("read_file", handler.Body);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
-using AgentHarness.Core.Application;
+using AgentHarness.Protocol;
+using AgentHarness.Application;
 using Xunit;
 
 namespace AgentHarness.Tests.Runtime;
@@ -10,7 +11,7 @@ public class RepeatReadTests
     {
         var tools = new GroupedReadTools();
 
-        var runner = new AgentRunner(new RepeatReadModel(), tools, tools, tools, new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(new RepeatReadModel(), tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("repeat", "read a"));
 

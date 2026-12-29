@@ -1,7 +1,8 @@
+using AgentHarness.Tests.Runtime;
+using AgentHarness.Application;
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Models;
-using AgentHarness.Core.Ports.Outbound;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 using System.Text.Json;
 using Xunit;
 
@@ -9,6 +10,36 @@ namespace AgentHarness.Tests.Models;
 
 public class ModelTests
 {
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task StructuredAnswersOnlyDispatchTextInExplicitFallbackMode(bool fallback, int expected)
+    {
+        const string empty = """{"message":{"role":"assistant","content":""},"done":true}""";
+
+        const string example = """{"message":{"role":"assistant","content":"{\"name\":\"count\",\"arguments\":{}}"},"done":true}""";
+
+        const string done = """{"message":{"role":"assistant","content":"done"},"done":true}""";
+
+        using var handler = new SequenceHandler(fallback ? empty : example, fallback ? example : done, done);
+
+        using var client = new HttpClient(handler);
+
+        var model = new HttpModel(client, new("test"), new Uri("http://localhost:11434"), true);
+
+        var tools = new RunnerCounter();
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(model, tools, new RunnerStore(), protocol, new ContextManager(protocol));
+
+        var state = await runner.RunAsync(new("example", "Show me an example JSON call"));
+
+        Assert.Equal(expected, tools.Count);
+
+        Assert.Equal(fallback ? "done" : """{"name":"count","arguments":{}}""", state.Answer);
+    }
+
     [Fact]
     public async Task RetriesEmptyOllamaToolResponseWithTextTools()
     {
@@ -63,7 +94,10 @@ public class ModelTests
         var deltas = new List<Delta>();
 
         await foreach (var delta in model.StreamAsync(new([new("user", "test"), new("assistant", Wire.Encode(new Call(BuiltinToolNames.ReadFile, """{"path":"a"}"""))),
-            new("user", "read_file ok: result")], [new(BuiltinToolNames.ReadFile, "read")], 500), default))
+            new("user", "read_file ok: result")], [new(BuiltinToolNames.ReadFile, "read")], 500)
+        {
+            ToolCallIndices = [1]
+        }, default))
         {
             deltas.Add(delta);
         }

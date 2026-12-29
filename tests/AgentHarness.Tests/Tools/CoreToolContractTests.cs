@@ -1,9 +1,8 @@
-using AgentHarness.Adapters.CodeExecution;
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Tools;
@@ -99,9 +98,9 @@ public class CoreToolContractTests : IDisposable
 
         var results = await Task.WhenAll(calls.Select(call => box.ExecuteAsync(call, default).AsTask()));
 
-        Assert.Single(results.Where(result => !result.Failed));
+        Assert.Single(results, result => !result.Failed);
 
-        Assert.Single(results.Where(result => result.Failed));
+        Assert.Single(results, result => result.Failed);
 
         Assert.Single(Directory.GetFiles(_root));
 
@@ -153,7 +152,7 @@ public class CoreToolContractTests : IDisposable
     {
         var policy = new Policy(_root, new(Profile.Project), (_, _) => ValueTask.FromResult(true));
 
-        var box = new Toolbox(_root, new Skills([]), policy, pageSize: 100,
+        var box = new Toolbox(_root, new Skills([]), policy, output: new OutputStore(pageSize: 100),
             runHost: (_, _) => ValueTask.FromResult(new Output("", ExitCode: 7, Stdout: new string('x', 5000), Stderr: "error")));
 
         var result = await box.ExecuteAsync(new("run_command", """{"command":"test"}"""), default);

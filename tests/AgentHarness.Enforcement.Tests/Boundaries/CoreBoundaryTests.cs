@@ -25,7 +25,8 @@ public sealed class CoreBoundaryTests
         var root = FindRoot();
 
         var sources = new[] { "Domain", "Application", "Ports" }.SelectMany(layer =>
-            Directory.EnumerateFiles(Path.Combine(root, "src", "AgentHarness.Core", layer), "*.cs", SearchOption.AllDirectories)
+            Directory.EnumerateFiles(Path.Combine(root, "src", "AgentHarness." + layer), "*.cs", SearchOption.AllDirectories)
+                .Where(file => !file.Split(Path.DirectorySeparatorChar).Any(part => part is "obj" or "bin"))
                 .Select(file => (layer, File.ReadAllText(file))));
 
         var dependencies = SourceBoundaries.FindDependencies(sources, from, forbidden);

@@ -11,8 +11,8 @@ namespace AgentHarness.Enforcement.Tests.Readability;
 public class ArchitectureTests
 {
     [Theory]
-    [InlineData("namespace AgentHarness.Core; interface Sample {}", "AH007")]
-    [InlineData("namespace AgentHarness.Core; class Sample { string M() => System.IO.File.ReadAllText(\"x\"); }", "AH008")]
+    [InlineData("namespace AgentHarness.Ports; interface Sample {}", "AH007")]
+    [InlineData("namespace AgentHarness.Ports; class Sample { string M() => System.IO.File.ReadAllText(\"x\"); }", "AH008")]
     public async Task ReportsViolation(string source, string rule)
     {
         Assert.Contains(await Analyze(source), diagnostic => diagnostic.Id == rule);
@@ -21,11 +21,11 @@ public class ArchitectureTests
     [Fact]
     public async Task RejectsOutboundImplementationInsideCore()
     {
-        var port = CSharpSyntaxTree.ParseText("interface IStore {}", path: "Ports/Outbound/IStore.cs");
+        var port = CSharpSyntaxTree.ParseText("interface IStore {}", path: "Outbound/IStore.cs");
 
         var implementation = CSharpSyntaxTree.ParseText("class Store : IStore {}", path: "Application/Store.cs");
 
-        var diagnostics = await AnalyzeTrees("AgentHarness.Core", port, implementation);
+        var diagnostics = await AnalyzeTrees("AgentHarness.Application", port, implementation);
 
         Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "AH009");
     }
@@ -33,15 +33,15 @@ public class ArchitectureTests
     [Fact]
     public async Task AllowsInboundImplementationInsideCore()
     {
-        var port = CSharpSyntaxTree.ParseText("interface IRun {}", path: "Ports/Inbound/IRun.cs");
+        var port = CSharpSyntaxTree.ParseText("interface IRun {}", path: "Inbound/IRun.cs");
 
         var implementation = CSharpSyntaxTree.ParseText("class Run : IRun {}", path: "Application/Run.cs");
 
-        Assert.Empty(await AnalyzeTrees("AgentHarness.Core", port, implementation));
+        Assert.Empty(await AnalyzeTrees("AgentHarness.Application", port, implementation));
     }
 
     [Theory]
-    [InlineData("namespace AgentHarness.Core; interface ISample {}", "Ports/Outbound/ISample.cs")]
+    [InlineData("namespace AgentHarness.Ports; interface ISample {}", "Outbound/ISample.cs")]
     [InlineData("namespace AgentHarness.Adapters.Tools; class Sample {}", "Tools/Files/Sample.cs")]
     public async Task AcceptsReadableCode(string source, string file)
     {
@@ -52,7 +52,7 @@ public class ArchitectureTests
     {
         var tree = CSharpSyntaxTree.ParseText(source, path: file);
 
-        string assembly = "AgentHarness.Core";
+        string assembly = "AgentHarness.Ports";
 
         if (file.StartsWith("Tools/", StringComparison.Ordinal))
         {

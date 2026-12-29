@@ -1,5 +1,5 @@
 using AgentHarness.Cli.Hosting;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Cli;

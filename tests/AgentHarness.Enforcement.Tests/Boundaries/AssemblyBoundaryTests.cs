@@ -1,9 +1,8 @@
-using AgentHarness.Adapters.CodeExecution;
 using AgentHarness.Adapters.Models;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SessionStorage;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Application;
+using AgentHarness.Ports.Outbound;
 using ArchUnitNET.Fluent;
 using ArchUnitNET.Loader;
 using ArchUnitNET.xUnit;
@@ -18,7 +17,17 @@ public sealed class AssemblyBoundaryTests
         typeof(AgentRunner).Assembly, typeof(HttpModel).Assembly).Build();
 
     [Theory]
-    [InlineData("AgentHarness.Core", "AgentHarness.Adapters")]
+    [InlineData(typeof(AgentRunner), "AgentHarness.Application")]
+    [InlineData(typeof(IModelProvider), "AgentHarness.Ports")]
+    [InlineData(typeof(AgentHarness.Domain.State), "AgentHarness.Domain")]
+    public void RuntimeLayersAreIndependentAssemblies(System.Type type, string assembly)
+    {
+        Assert.Equal(assembly, type.Assembly.GetName().Name);
+    }
+
+    [Theory]
+    [InlineData("AgentHarness.Application", "AgentHarness.Adapters")]
+    [InlineData("AgentHarness.Adapters", "AgentHarness.Application")]
     public void InnerAssembliesCannotDependOnOuterAssemblies(string inner, string outer)
     {
         var source = Types().That().ResideInAssembly(System.Reflection.Assembly.Load(inner).FullName!);
@@ -28,6 +37,19 @@ public sealed class AssemblyBoundaryTests
         IArchRule rule = Types().That().Are(source).Should().NotDependOnAny(forbidden).Because("dependencies must point inward");
 
         rule.Check(Architecture);
+    }
+
+    [Theory]
+    [InlineData(typeof(AgentRunner))]
+    [InlineData(typeof(IModelProvider))]
+    [InlineData(typeof(AgentHarness.Domain.State))]
+    public void InnerLayersDoNotBindToSerialization(System.Type type)
+    {
+        var dependencies = type.Assembly.GetReferencedAssemblies();
+
+        Assert.DoesNotContain(dependencies, dependency => dependency.Name == "System.Text.Json");
+
+        Assert.DoesNotContain(dependencies, dependency => dependency.Name == "AgentHarness.Protocol");
     }
 
     [Fact]

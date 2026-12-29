@@ -1,11 +1,8 @@
-using AgentHarness.Adapters.Models.Providers;
-using AgentHarness.Adapters.Models;
-using AgentHarness.Adapters.Security;
-using AgentHarness.Adapters.SkillCatalog;
+using AgentHarness.Composition;
 using AgentHarness.Cli.Configuration;
 using AgentHarness.Cli.Localization;
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Cli.Hosting;
 
@@ -34,7 +31,7 @@ internal sealed class CliApplication(Dictionary<string, string> initialOptions, 
 
         if (words[0] is "run" or "resume")
         {
-            Paths.RequireSeparate(root, home);
+            WorkspacePaths.RequireSeparate(root, home);
         }
 
         using var handler = new HttpClientHandler
@@ -73,7 +70,7 @@ internal sealed class CliApplication(Dictionary<string, string> initialOptions, 
     {
         var identifier = Get("model", "unselected");
 
-        var profile = ModelCatalog.Resolve(Get("provider", ""), identifier);
+        var profile = ProviderConnection.Defaults(Get("provider", ""), identifier);
 
         if (options.TryGetValue("model-profile", out var profileFile))
         {
@@ -100,18 +97,18 @@ internal sealed class CliApplication(Dictionary<string, string> initialOptions, 
     {
         var connection = ResolveConnection();
 
-        var models = await ModelDiscovery.ListAsync(client, connection, connection.ReadKey(), token);
+        var models = await connection.ListAsync(client, token);
 
         Print(new
         {
-            providers = ProviderCatalog.Presets.Select(p => p.Provider),
+            providers = ProviderConnection.Names,
             connection = connection.Name,
             models,
             selected = connection.SelectModel(models)
         });
     }
 
-    private async Task<ProviderProfile?> ResolveAsync(HttpClient http, CancellationToken token)
+    private async Task<ProviderConnection?> ResolveAsync(HttpClient http, CancellationToken token)
     {
         bool inference = words[0] is "run" or "resume";
 
@@ -126,7 +123,7 @@ internal sealed class CliApplication(Dictionary<string, string> initialOptions, 
 
         if (string.IsNullOrWhiteSpace(identifier))
         {
-            var available = await ModelDiscovery.ListAsync(http, connection, connection.ReadKey(), token);
+            var available = await connection.ListAsync(http, token);
 
             identifier = connection.SelectModel(available) ?? throw new ArgumentException("Select --model. Available models: " + string.Join(", ", available));
         }
@@ -147,18 +144,14 @@ internal sealed class CliApplication(Dictionary<string, string> initialOptions, 
         return connection;
     }
 
-    private ProviderProfile ResolveConnection()
+    private ProviderConnection ResolveConnection()
     {
-        var folder = ProviderSettings.UserFolder;
-
-        var settings = new ProviderSettings(folder).Load();
-
-        var profile = settings.Resolve(options.GetValueOrDefault("provider"), options.GetValueOrDefault("endpoint"));
+        var profile = new ProviderConnection(options.GetValueOrDefault("provider"), options.GetValueOrDefault("endpoint"));
 
         return profile;
     }
 
-    IModelProvider? CreateModel(HttpClient http, ModelProfile profile, ProviderProfile? connection)
+    IModelProvider? CreateModel(HttpClient http, ModelProfile profile, ProviderConnection? connection)
     {
         if (connection == null)
         {
@@ -167,19 +160,10 @@ internal sealed class CliApplication(Dictionary<string, string> initialOptions, 
 
         var identifier = options["model"];
 
-        var endpoint = connection.Address();
-
         var caps = new Capabilities(identifier, !Flag("text-only"), !Flag("no-stream"),
             Price("input-price"), Price("output-price"), profile.Window);
 
-        var key = connection.ReadKey();
-
-        IModelProvider model = connection.Provider switch
-        {
-            "ollama" => new HttpModel(http, caps, endpoint, true, key, Flag("think")),
-            "anthropic" => new AnthropicModel(http, caps, endpoint, key),
-            _ => new HttpModel(http, caps, endpoint, false, key, Flag("think"))
-        };
+        var model = connection.Connect(http, caps, Flag("think"));
 
         return model;
     }
@@ -197,7 +181,7 @@ internal sealed class CliApplication(Dictionary<string, string> initialOptions, 
         return limits;
     }
 
-    Skills CreateSkills(string root, string home, string user)
+    IReadOnlyList<string> CreateSkills(string root, string home, string user)
     {
         List<string> roots = [Path.Combine(AppContext.BaseDirectory, "skills")];
 
@@ -207,11 +191,9 @@ internal sealed class CliApplication(Dictionary<string, string> initialOptions, 
 
         if (Flag("trust-project"))
         {
-            roots.Add(Paths.Inside(root, ".agents/skills"));
+            roots.Add(WorkspacePaths.Inside(root, ".agents/skills"));
         }
 
-        var skills = new Skills(roots);
-
-        return skills;
+        return roots;
     }
 }

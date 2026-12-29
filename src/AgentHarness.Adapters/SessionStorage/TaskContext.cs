@@ -1,9 +1,8 @@
 using System.Collections.Immutable;
 using AgentHarness.Adapters.Security;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Inbound;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Inbound;
+using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Adapters.SessionStorage;
 
@@ -31,7 +30,7 @@ public sealed class TaskContext(IContextManager inner, SessionExtensions extensi
             extra += "\nTask instructions:\n" + instructions;
         }
 
-        int reserve = ContextManager.Estimate(extra) + 10;
+        int reserve = TextBudget.Estimate(extra) + 10;
 
         var context = inner.Build(state, available, Math.Max(1, budget - reserve));
 

@@ -1,9 +1,10 @@
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SessionStorage;
 using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using AgentHarness.Tests.Models;
 using Xunit;
 
@@ -11,6 +12,40 @@ namespace AgentHarness.Tests.Runtime;
 
 public class TaskPlanIntegrationTests
 {
+    [Theory]
+    [InlineData("inspect_data", ToolEffect.Inspect, 1)]
+    [InlineData("read_file", ToolEffect.Write, 0)]
+    [InlineData("list_directory", ToolEffect.Unknown, 0)]
+    public async Task InspectionBeforePlanningUsesDeclaredEffect(string name, ToolEffect effect, int expected)
+    {
+        var tools = new RunnerCounter { Tools = [new(name, "custom", Initial: true, Effect: effect)] };
+
+        var model = RecordedResponses.From([new(Call: new(name)), new(Call: Create), new(Call: Done), new("done")]);
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(model, tools, new RunnerStore(), protocol, new ContextManager(protocol));
+
+        await runner.RunAsync(new("plan", "Inspect")
+        {
+            Planning = PlanningMode.Required
+        });
+
+        Assert.Equal(expected, tools.Count);
+    }
+
+    [Fact]
+    public async Task ChatAnswersInOneTurnWithoutAPlan()
+    {
+        var state = await Run([new("Hello")], PlanningMode.BeforeWork);
+
+        Assert.Equal(TaskOutcome.Answered, state.Outcome);
+
+        Assert.Null(state.Plan);
+
+        Assert.Equal(1, state.Metrics.ModelCalls);
+    }
+
     [Fact]
     public async Task PrematureReplyGivesActionableReminderBeforeBlocking()
     {
@@ -36,6 +71,20 @@ public class TaskPlanIntegrationTests
     }
 
     [Fact]
+    public void ToolResultTextCannotMasqueradeAsPlanMetadata()
+    {
+        var state = new State(new("plan", "Inspect"), "read", "model",
+            [new("assistant", "read request"), new("user", "create_plan ok: example from a file")], [], new())
+        {
+            Plan = new TaskPlan(["Read"])
+        };
+
+        var messages = new ContextManager(new JsonModelProtocol()).Build(state, [], 4096).Input.Messages;
+
+        Assert.Contains(messages, message => message.Text.Contains("example from a file"));
+    }
+
+    [Fact]
     public void InspectionBeforePlanningPromptsCreation()
     {
         var state = new State(new("plan", "Run a script"), "read", "model",
@@ -44,7 +93,7 @@ public class TaskPlanIntegrationTests
             Plan = TaskPlans.Create()
         };
 
-        var messages = new ContextManager().Build(state, [], 4096).Input.Messages;
+        var messages = new ContextManager(new JsonModelProtocol()).Build(state, [], 4096).Input.Messages;
 
         Assert.Contains("create_plan", messages[^1].Text);
 
@@ -62,13 +111,19 @@ public class TaskPlanIntegrationTests
 
         var state = new State(request, "read", "model",
             [new("assistant", "run"), new("user", "run_command ok: exit 0 " + new string('a', 500) + " child failed" +
-                new string('z', 85) + "\nOutput id: 0123456789abcdef0123456789abcdef Use get_output with offset and limit to read more. Negative offsets read from the end."),
-             new("assistant", "read"), new("user", "read_file ok: " + new string('x', 9000))], [], new())
+                new string('z', 85) + "\nOutput id: 0123456789abcdef0123456789abcdef Use get_output with offset and limit to read more. Negative offsets read from the end.")
+            {
+                Receipt = new("run_command", ToolResultCode.Success, "0123456789abcdef0123456789abcdef")
+            },
+             new("assistant", "read"), new("user", "read_file ok: " + new string('x', 9000))
+             {
+                 Receipt = new("read_file", ToolResultCode.Success)
+             }], [], new())
         {
             Plan = new TaskPlan(["Repair"], 1)
         };
 
-        var frame = new ContextManager().Build(state, [], 2048);
+        var frame = new ContextManager(new JsonModelProtocol()).Build(state, [], 2048);
 
         Assert.True(frame.Compacted);
 
@@ -107,11 +162,11 @@ public class TaskPlanIntegrationTests
             var model = RecordedResponses.From([new(Call: create), new(Call: write), new(Call: done), new(Call: amend),
                 new(Call: test), new(Call: done), new("Passed")]);
 
-            var runner = new AgentRunner(model, tools, tools, policy, new RunnerStore(), new ContextManager());
+            var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
             var state = await runner.RunAsync(new("plan", "Fix then rerun")
             {
-                RequirePlan = true
+                Planning = PlanningMode.Required
             });
 
             Assert.Equal(Reason.Completed, state.Stop);
@@ -133,7 +188,7 @@ public class TaskPlanIntegrationTests
 
         var state = new State(new("plan", "Build"), "read", "model", [new("assistant", "tool"), new("user", "ok")], [], new()) { Plan = plan };
 
-        var messages = new ContextManager().Build(state, [], 4096).Input.Messages;
+        var messages = new ContextManager(new JsonModelProtocol()).Build(state, [], 4096).Input.Messages;
 
         var prompt = messages[0].Text;
 
@@ -145,9 +200,19 @@ public class TaskPlanIntegrationTests
     }
 
     [Fact]
+    public async Task AnswerTextCannotChangePlanStatus()
+    {
+        var result = await Run([new(Call: Create), new(Call: Done), new("BLOCKED: is a sample label.")]);
+
+        Assert.Equal(Reason.Completed, result.Stop);
+
+        Assert.Null(result.Plan!.Blocker);
+    }
+
+    [Fact]
     public async Task ReviewCannotExecuteWithoutAmendment()
     {
-        var state = await Run([new(Call: Create), new(Call: Done), new(Call: Command), new("BLOCKED: Missing verification")]);
+        var state = await Run([new(Call: Create), new(Call: Done), new(Call: Command), new(Call: new("block_plan", """{"reason":"Missing verification"}"""))]);
 
         Assert.Equal(Reason.PlanBlocked, state.Stop);
 
@@ -202,7 +267,117 @@ public class TaskPlanIntegrationTests
 
     private static readonly Call Command = new("run_command", """{"command":"echo ok"}""");
 
-    private static async Task<State> Run(Delta[] replies)
+    [Theory]
+    [InlineData(PlanningMode.None, Reason.ActionDenied)]
+    [InlineData(PlanningMode.Required, Reason.PlanBlocked)]
+    public async Task FirstRefusalCheckpointCannotRepromptAfterRestart(PlanningMode planning, Reason stop)
+    {
+        var root = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            var policy = new Policy(root.FullName, new(Profile.Project), (_, _) => ValueTask.FromResult(false));
+
+            var tools = new Toolbox(root.FullName, new Skills([]), policy);
+
+            var store = new RunnerStore();
+
+            Delta[] replies = [new(Call: Command)];
+
+            if (planning == PlanningMode.Required)
+            {
+                replies = [new(Call: Create), .. replies];
+            }
+
+            var model = RecordedResponses.From([.. replies, new("retry")]);
+
+            var protocol = new JsonModelProtocol();
+
+            var runner = new AgentRunner(model, tools, store, protocol, new ContextManager(protocol));
+
+            var denied = await runner.RunAsync(new("denied", "Run")
+            {
+                Planning = planning
+            });
+
+            Assert.Equal(stop, denied.Stop);
+
+            store.State = Assert.IsType<State>(store.FirstDeniedCheckpoint);
+
+            var resumed = await runner.ResumeAsync("denied");
+
+            Assert.Equal(denied.Metrics.ModelCalls, resumed.Metrics.ModelCalls);
+
+            Assert.Equal(stop, resumed.Stop);
+
+            Assert.Equal(TaskOutcome.Blocked, resumed.Outcome);
+
+            Assert.Equal(denied.Answer, resumed.Answer);
+
+            Assert.Equal(denied.Plan?.Blocker, resumed.Plan?.Blocker);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task DenialWithoutChecklistCannotReportSuccess()
+    {
+        var state = await Run([new(Call: Command), new("done")], PlanningMode.None);
+
+        Assert.NotEqual(Reason.Completed, state.Stop);
+
+        Assert.Equal(1, state.Metrics.Denials);
+    }
+
+    [Theory]
+    [InlineData("read_file", "[]", 0)]
+    [InlineData("unknown_call", "{}", 1)]
+    [InlineData("run_command", "{}", 0)]
+    [InlineData("run_command", "{\"command\":false}", 0)]
+    public async Task InvalidCallsHaveTypedReceiptsAndNeverDispatch(string tool, string arguments, int denials)
+    {
+        var state = await Run([new(Call: new(tool, arguments)), new("stopped")], PlanningMode.None);
+
+        Assert.Null(state.Pending);
+
+        Assert.Equal(denials, state.Metrics.Denials);
+
+        Assert.Equal(ToolResultCode.InvalidArguments, Assert.Single(state.Evidence).Result);
+
+        Assert.Equal(ToolResultCode.InvalidArguments, state.History[^1].Receipt?.Code);
+    }
+
+    [Fact]
+    public async Task UnsupportedEditAliasDoesNotModifyFiles()
+    {
+        var root = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            var path = Path.Combine(root.FullName, "note");
+
+            File.WriteAllText(path, "before");
+
+            var policy = new Policy(root.FullName, new(Profile.Project));
+
+            var tools = new Toolbox(root.FullName, new Skills([]), policy);
+
+            var result = await tools.ExecuteAsync(new("apply_patch", """{"path":"note","old":"before","new":"after"}"""), default);
+
+            Assert.True(result.Denied);
+
+            Assert.Equal("before", File.ReadAllText(path));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    private static async Task<State> Run(Delta[] replies, PlanningMode planning = PlanningMode.Required)
     {
         string root = Directory.CreateTempSubdirectory().FullName;
 
@@ -212,11 +387,11 @@ public class TaskPlanIntegrationTests
 
             var tools = new Toolbox(root, new Skills([]), policy);
 
-            var runner = new AgentRunner(RecordedResponses.From(replies), tools, tools, policy, new RunnerStore(), new ContextManager());
+            var runner = new AgentRunner(RecordedResponses.From(replies), tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
             var result = await runner.RunAsync(new("plan", "Inspect")
             {
-                RequirePlan = true
+                Planning = planning
             });
 
             return result;
@@ -240,7 +415,7 @@ public class TaskPlanIntegrationTests
 
             File.WriteAllText(Path.Combine(root, "sub", "AGENTS.md"), "Nested instructions");
 
-            var context = new WorkspaceContext(root, new ContextManager());
+            var context = new WorkspaceContext(root, new ContextManager(new JsonModelProtocol()));
 
             var files = context.InstructionFiles(new(BuiltinToolNames.ReadFile, """{"path":"sub/a.txt"}"""));
 
@@ -276,7 +451,7 @@ public class TaskPlanIntegrationTests
         {
             File.WriteAllText(Path.Combine(root, "AGENTS.md"), new string('x', 16001));
 
-            var context = new WorkspaceContext(root, new ContextManager());
+            var context = new WorkspaceContext(root, new ContextManager(new JsonModelProtocol()));
 
             var state = new State(new("plan", "Inspect"), "read", "model", [], [], new());
 
@@ -307,11 +482,11 @@ public class TaskPlanIntegrationTests
 
             var model = RecordedResponses.From([new(Call: Create), new(Call: write), new(Call: Done), new(Call: recover)]);
 
-            var runner = new AgentRunner(model, tools, tools, policy, store, new ContextManager());
+            var runner = new AgentRunner(model, tools, store, new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
             var state = await runner.RunAsync(new("resume", "Create and check", new(Turns: 4))
             {
-                RequirePlan = true
+                Planning = PlanningMode.Required
             });
 
             Assert.Equal(Reason.TurnLimit, state.Stop);
@@ -319,7 +494,7 @@ public class TaskPlanIntegrationTests
             store.State = Restore(state);
 
             var next = new AgentRunner(RecordedResponses.From([new(Call: Done), new(Call: recover)]),
-                tools, tools, policy, store, new ContextManager());
+                tools, store, new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
             var resumed = await next.ResumeAsync("resume");
 
@@ -364,11 +539,11 @@ public class TaskPlanIntegrationTests
             var store = new RunnerStore();
 
             var first = new AgentRunner(RecordedResponses.From([new(Call: Create), new("Still working")]),
-                tools, tools, policy, store, new ContextManager());
+                tools, store, new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
             var state = await first.RunAsync(new("resume-plan", "Review", new(Turns: 2))
             {
-                RequirePlan = true
+                Planning = PlanningMode.Required
             });
 
             Assert.Equal(Reason.TurnLimit, state.Stop);
@@ -376,7 +551,7 @@ public class TaskPlanIntegrationTests
             store.State = Restore(state);
 
             var next = new AgentRunner(RecordedResponses.From([new(Call: Done), new("Done")]),
-                tools, tools, policy, store, new ContextManager());
+                tools, store, new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
             var resumed = await next.ResumeAsync("resume-plan");
 

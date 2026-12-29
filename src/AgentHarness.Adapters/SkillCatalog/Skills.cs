@@ -1,8 +1,8 @@
 using System.Text.RegularExpressions;
 using System.Text;
 using AgentHarness.Adapters.Security;
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Adapters.SkillCatalog;
 

@@ -6,7 +6,10 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/AgentHarness.Cli/AgentHarness.Cli.csproj" />
-    <ProjectReference Include="../../src/AgentHarness.Core/AgentHarness.Core.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Domain/AgentHarness.Domain.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Ports/AgentHarness.Ports.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Application/AgentHarness.Application.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Composition/AgentHarness.Composition.csproj" />
     <ProjectReference Include="../../src/AgentHarness.Adapters/AgentHarness.Adapters.csproj" />
   </ItemGroup>
 </Project>

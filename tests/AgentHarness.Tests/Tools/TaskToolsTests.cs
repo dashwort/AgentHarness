@@ -1,11 +1,11 @@
+using AgentHarness.Protocol;
 using System.Collections.Immutable;
-using AgentHarness.Adapters.CodeExecution;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SessionStorage;
 using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Tools;
@@ -29,7 +29,7 @@ public class TaskToolsTests
 
             var tools = new Toolbox(workspace, new Skills([]), policy);
 
-            var task = new TaskTools(tools, policy, extensions);
+            var task = new TaskTools(tools, extensions);
 
             Assert.True(task.Tools.Single(t => t.Name == BuiltinToolNames.SearchContent).Initial);
 
@@ -51,7 +51,7 @@ public class TaskToolsTests
             {
                 _ = new SessionExtensions(Path.Combine(root, "session"), true);
 
-                var context = new TaskContext(new ContextManager(), extensions);
+                var context = new TaskContext(new ContextManager(new JsonModelProtocol()), extensions);
 
                 var state = new State(new("one", "test"), policy.Summary, "recorded", [], [], new());
 

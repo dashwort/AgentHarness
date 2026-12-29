@@ -1,5 +1,6 @@
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Protocol;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Runtime;
@@ -17,7 +18,7 @@ public class GroupedRunnerTests
             FinalBatch = [Read("a"), Read("c")]
         };
 
-        var runner = new AgentRunner(model, tools, tools, tools, new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("prefix", "read inputs"));
 
@@ -35,7 +36,7 @@ public class GroupedRunnerTests
 
         var model = new GroupedReadModel(Read("a"), Read("b"), Read("c")) { ReadTurns = 5 };
 
-        var runner = new AgentRunner(model, tools, tools, tools, new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("batch", "read inputs"));
 
@@ -51,7 +52,7 @@ public class GroupedRunnerTests
 
         var model = new GroupedReadModel(Read("a"), Read("b"));
 
-        var runner = new AgentRunner(model, tools, tools, tools, new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("group", "read both"));
 
@@ -69,7 +70,7 @@ public class GroupedRunnerTests
 
         var model = new GroupedReadModel(Read("a"), Read("b"));
 
-        var runner = new AgentRunner(model, tools, tools, tools, new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("denied", "read both"));
 
@@ -85,7 +86,7 @@ public class GroupedRunnerTests
 
         var model = new GroupedReadModel(Read("a"), new(BuiltinToolNames.WriteFile, """{"path":"b"}"""));
 
-        var runner = new AgentRunner(model, tools, tools, tools, new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("mixed", "read"));
 
@@ -103,7 +104,7 @@ public class GroupedRunnerTests
 
         var model = new GroupedReadModel(Read("a"), new(BuiltinToolNames.WriteFile, """{"path":"b"}"""));
 
-        var runner = new AgentRunner(model, tools, tools, tools, new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("mixed-denied", "read"));
 

@@ -2,7 +2,11 @@
   <Project Path="buildtools/AgentHarness.Architecture/AgentHarness.Architecture.csproj" />
   <Project Path="src/AgentHarness.Adapters/AgentHarness.Adapters.csproj" />
   <Project Path="src/AgentHarness.Cli/AgentHarness.Cli.csproj" />
-  <Project Path="src/AgentHarness.Core/AgentHarness.Core.csproj" />
+  <Project Path="src/AgentHarness.Domain/AgentHarness.Domain.csproj" />
+  <Project Path="src/AgentHarness.Protocol/AgentHarness.Protocol.csproj" />
+  <Project Path="src/AgentHarness.Ports/AgentHarness.Ports.csproj" />
+  <Project Path="src/AgentHarness.Application/AgentHarness.Application.csproj" />
+  <Project Path="src/AgentHarness.Composition/AgentHarness.Composition.csproj" />
   <Project Path="tests/AgentHarness.Enforcement.Tests/AgentHarness.Enforcement.Tests.csproj" />
   <Project Path="tests/AgentHarness.Tests/AgentHarness.Tests.csproj" />
 </Solution>

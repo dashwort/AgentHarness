@@ -1,4 +1,4 @@
-using AgentHarness.Adapters.Models.Providers;
+using AgentHarness.Composition;
 using System.Text.Json;
 using AgentHarness.Cli.Localization;
 
@@ -8,67 +8,25 @@ static class Options
 {
     public static string Help => CliText.Get("Help");
 
-    static readonly HashSet<string> Flags = ["help", "json", "network", "no-filesystem", "text-only", "no-stream",
-        "think", "trust-project", "git-push", "external-messaging", "no-commands", "review-files"];
+    static readonly HashSet<string> Flags = ["help", "json", "no-filesystem", "text-only", "no-stream",
+        "think", "trust-project", "no-commands", "review-files"];
 
     static readonly HashSet<string> Strings = ["config", "provider", "model", "endpoint", "workspace", "state",
-        "access", "execution", "input-price", "output-price", "window", "turns", "actions", "tokens", "cost", "seconds",
+        "access", "id", "check", "recover", "explanation", "add-turns", "add-actions", "add-tokens", "add-cost", "input-price", "output-price", "window", "turns", "actions", "tokens", "cost", "seconds",
         "retries", "context", "mcp", "model-profile", "output", "tool-chars", "compact-at", "compact-to"];
-
-    static readonly HashSet<string> PermissionKeys = ["network", "git-push", "external-messaging", "no-filesystem"];
-
-    static string Key(string name)
-    {
-        var key = name switch
-        {
-            "approvalMode" or "profile" or "mode" => "access",
-            "filesystem" => "no-filesystem",
-            "gitPush" => "git-push",
-            "externalMessaging" => "external-messaging",
-            "maxTurns" => "turns",
-            "maxRuntimeSeconds" => "seconds",
-            "maxRetries" => "retries",
-            "maxCostUsd" => "cost",
-            _ => name
-        };
-
-        return key;
-    }
 
     static string Value(string name, string value)
     {
-        if (Key(name) == "access" && name != "access" && value.Equals("FullAccess", StringComparison.OrdinalIgnoreCase))
+        if (Flags.Contains(name))
         {
-            return "LegacyFullAccess";
-        }
-
-        if (name == "filesystem")
-        {
-            string filesystemValue = value.ToLowerInvariant() switch
+            if (!bool.TryParse(value, out bool flag))
             {
-                "workspace" => "false",
-                "deny" => "true",
-                _ => throw new ArgumentException(CliText.Get("ExpectedWorkspace"))
-            };
+                throw new ArgumentException(CliText.Format("InvalidSetting", name));
+            }
 
-            return filesystemValue;
-        }
+            string normalized = flag.ToString().ToLowerInvariant();
 
-        if (Key(name) == "execution" && value.Equals("sandbox", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Docker";
-        }
-
-        if (Flags.Contains(Key(name)))
-        {
-            string flagValue = value.ToLowerInvariant() switch
-            {
-                "true" or "allow" => "true",
-                "false" or "deny" => "false",
-                _ => throw new ArgumentException(CliText.Format("InvalidSetting", name))
-            };
-
-            return flagValue;
+            return normalized;
         }
 
         return value;
@@ -92,13 +50,30 @@ static class Options
             ParseOption(args, ref i, options);
         }
 
-        ValidateCommand(words);
-
         MergeConfig(options);
 
-        if (options.TryGetValue("provider", out var kind) && !ProviderCatalog.Presets.Any(p => p.Provider == kind))
+        ValidateCommand(words, options);
+
+        if (options.TryGetValue("provider", out var kind) && !ProviderConnection.Names.Contains(kind))
         {
             throw new ArgumentException("Unknown provider. Run models list to see provider IDs.");
+        }
+
+        if (options.ContainsKey("id") && words.FirstOrDefault() != "run")
+        {
+            throw new ArgumentException("Use --id only for a new run. Resume takes a positional session ID.");
+        }
+
+        if (options.ContainsKey("check") && words.FirstOrDefault() != "run")
+        {
+            throw new ArgumentException("A check must be declared when starting a run.");
+        }
+
+        bool recovery = options.Keys.Any(key => key.StartsWith("add-") || key is "recover" or "explanation");
+
+        if (recovery && words.FirstOrDefault() != "resume")
+        {
+            throw new ArgumentException("Recovery options require resume.");
         }
 
         ValidateNumbers(options);
@@ -110,22 +85,20 @@ static class Options
 
     static void ParseOption(string[] args, ref int index, Dictionary<string, string> options)
     {
-        var name = args[index][2..];
-
-        var key = Key(name);
+        var key = args[index][2..];
 
         bool hasValue = index + 1 < args.Length && !args[index + 1].StartsWith("--");
 
         if (Flags.Contains(key))
         {
-            ParseFlag(args, ref index, options, name, key, hasValue);
+            ParseFlag(args, ref index, options, key, hasValue);
 
             return;
         }
 
         if (Strings.Contains(key) && hasValue)
         {
-            options.Add(key, Value(name, args[++index]));
+            options.Add(key, Value(key, args[++index]));
 
             return;
         }
@@ -134,43 +107,32 @@ static class Options
     }
 
     static void ParseFlag(string[] args, ref int index, Dictionary<string, string> options,
-        string name, string key, bool hasValue)
+        string key, bool hasValue)
     {
-        bool explicitValue = hasValue && IsFlagValue(args[index + 1]);
-
-        bool permission = PermissionKeys.Contains(key);
-
-        if (!explicitValue && hasValue && permission)
-        {
-            throw new ArgumentException(CliText.Format("InvalidPermission", name));
-        }
-
-        if (!explicitValue && name != key)
-        {
-            throw new ArgumentException(CliText.Format("MissingValue", name));
-        }
+        bool explicitValue = hasValue && bool.TryParse(args[index + 1], out _);
 
         string value = "true";
 
         if (explicitValue)
         {
-            value = Value(name, args[++index]);
+            value = Value(key, args[++index]);
         }
 
         options.Add(key, value);
     }
 
-    static bool IsFlagValue(string value)
+    static void ValidateCommand(List<string> words, Dictionary<string, string> options)
     {
-        bool named = value.ToLowerInvariant() is "allow" or "deny" or "workspace";
+        if (options.GetValueOrDefault("help") == "true")
+        {
+            return;
+        }
 
-        bool valid = named || bool.TryParse(value, out _);
+        if (options.ContainsKey("explanation") && !options.ContainsKey("recover"))
+        {
+            throw new ArgumentException("An explanation requires an explicit recovery decision.");
+        }
 
-        return valid;
-    }
-
-    static void ValidateCommand(List<string> words)
-    {
         if (words.FirstOrDefault() == "command")
         {
             throw new ArgumentException("Managed commands were retired. Use run_command with --access Project or FullAccess.");
@@ -179,6 +141,20 @@ static class Options
         if (words.FirstOrDefault() == "eval")
         {
             throw new ArgumentException("Use agentharness-eval for evaluation commands.");
+        }
+
+        bool valid = words switch
+        {
+            [] => true,
+            ["run", _, ..] => true,
+            ["resume", _] => true,
+            ["models" or "tools" or "skills", "list"] => true,
+            _ => false
+        };
+
+        if (!valid)
+        {
+            throw new ArgumentException(CliText.Get("ExpectedRunCommand"));
         }
     }
 
@@ -205,7 +181,7 @@ static class Options
                 continue;
             }
 
-            var normalized = Key(property.Name);
+            var normalized = property.Name;
 
             if (!Flags.Contains(normalized) && !Strings.Contains(normalized))
             {

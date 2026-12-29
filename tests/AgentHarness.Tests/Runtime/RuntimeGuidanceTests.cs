@@ -1,6 +1,6 @@
-using AgentHarness.Adapters.CodeExecution;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Protocol;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Runtime;
@@ -17,7 +17,7 @@ public class RuntimeGuidanceTests
 
         Tool[] tools = [new(BuiltinToolNames.ReadFile, "Read"), new(BuiltinToolNames.SearchContent, "Search")];
 
-        var prompt = new ContextManager().Build(state, [.. tools], 8192).Input.Messages[0].Text;
+        var prompt = new ContextManager(new JsonModelProtocol()).Build(state, [.. tools], 8192).Input.Messages[0].Text;
 
         Assert.Contains("every requested outcome", prompt);
 
@@ -26,7 +26,7 @@ public class RuntimeGuidanceTests
             Plan = new TaskPlan(["Inspect"])
         };
 
-        var working = new ContextManager().Build(active, [.. tools], 8192);
+        var working = new ContextManager(new JsonModelProtocol()).Build(active, [.. tools], 8192);
 
         Assert.Contains("read_file to read the matching file", working.Input.Messages[0].Text);
     }
@@ -38,7 +38,7 @@ public class RuntimeGuidanceTests
 
         Tool[] tools = [new(BuiltinToolNames.ReadFile, "Read"), new(BuiltinToolNames.WriteFile, "Create")];
 
-        var system = new ContextManager().Build(state, [.. tools], 8192).Input.Messages[0].Text;
+        var system = new ContextManager(new JsonModelProtocol()).Build(state, [.. tools], 8192).Input.Messages[0].Text;
 
         Assert.Contains(BuiltinToolNames.WriteFile, system);
 
@@ -56,7 +56,7 @@ public class RuntimeGuidanceTests
             [new("assistant", Wire.Encode(new Call(BuiltinToolNames.ReadFile, """{"path":"value"}"""))),
              new("user", "read_file ok: green")], [], new());
 
-        var context = new ContextManager().Build(state, [], 2048);
+        var context = new ContextManager(new JsonModelProtocol()).Build(state, [], 2048);
 
         Assert.Contains("read_file ok:\ngreen", context.Input.Messages[3].Text);
 
@@ -77,7 +77,7 @@ public class RuntimeGuidanceTests
         var state = new State(new("probe", "Inspect data."), "read", "model",
             [action, error], [], new(), Repeated: 1);
 
-        var manager = new ContextManager();
+        var manager = new ContextManager(new JsonModelProtocol());
 
         var original = manager.Build(state, [], 2048);
 

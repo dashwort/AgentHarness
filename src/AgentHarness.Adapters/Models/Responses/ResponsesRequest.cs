@@ -1,6 +1,6 @@
+using AgentHarness.Protocol;
 using System.Text.Json;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 
 namespace AgentHarness.Adapters.Models.Responses;
 
@@ -85,7 +85,7 @@ internal static class ResponsesRequest
 
     private static Call? ToolCall(ModelInput input, int index)
     {
-        bool marked = input.ToolCallIndices.IsDefault || input.ToolCallIndices.Contains(index);
+        bool marked = input.ToolCallIndices.Contains(index);
 
         if (!marked || input.Messages[index].Role != "assistant")
         {

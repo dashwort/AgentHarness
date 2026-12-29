@@ -1,9 +1,8 @@
-using AgentHarness.Adapters.CodeExecution;
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Runtime;
@@ -77,7 +76,7 @@ public class StateIsolationTests
 
     [Theory]
     [InlineData(BuiltinToolNames.WriteFile)]
-    [InlineData(BuiltinToolNames.ApplyPatch)]
+    [InlineData(BuiltinToolNames.EditFile)]
     public async Task ManagedWritesRespectInstallationAndSkillRoots(string tool)
     {
         string root = Directory.GetParent(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory))!.FullName;

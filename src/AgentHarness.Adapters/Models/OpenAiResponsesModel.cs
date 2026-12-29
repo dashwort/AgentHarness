@@ -1,3 +1,4 @@
+using AgentHarness.Protocol;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
@@ -5,9 +6,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text;
 using AgentHarness.Adapters.Models.Responses;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Adapters.Models;
 

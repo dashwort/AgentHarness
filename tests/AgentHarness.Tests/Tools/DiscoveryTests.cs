@@ -1,10 +1,10 @@
-using AgentHarness.Adapters.CodeExecution;
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Models;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Tools;
@@ -30,7 +30,7 @@ public class DiscoveryTests
     [InlineData(false)]
     public async Task OnlyTextProvidersReceiveJsonCallInstructions(bool native)
     {
-        var input = new ContextManager().Build(new(new("probe", "test"), "read", "model", [], [], new()),
+        var input = new ContextManager(new JsonModelProtocol()).Build(new(new("probe", "test"), "read", "model", [], [], new()),
             [new(BuiltinToolNames.ReadFile, "read")], 8192).Input;
 
         var handler = new DiscoveryCapture();

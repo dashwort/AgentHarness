@@ -1,11 +1,13 @@
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Tests.Runtime;
 
 class RunnerStore : ISessionStore
 {
     public State? State;
+
+    public State? FirstDeniedCheckpoint;
 
     public ValueTask<IAsyncDisposable> LeaseAsync(string id, CancellationToken token)
     {
@@ -24,6 +26,11 @@ class RunnerStore : ISessionStore
 
     public ValueTask SaveAsync(State state, CancellationToken token)
     {
+        if (state.Metrics.Denials > 0)
+        {
+            FirstDeniedCheckpoint ??= state;
+        }
+
         State = state;
 
         return ValueTask.CompletedTask;

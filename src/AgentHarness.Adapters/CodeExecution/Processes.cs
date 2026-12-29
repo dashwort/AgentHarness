@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Text;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 
 namespace AgentHarness.Adapters.CodeExecution;
 

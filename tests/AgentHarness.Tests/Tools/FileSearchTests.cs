@@ -1,9 +1,8 @@
-using AgentHarness.Adapters.CodeExecution;
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Tools;
@@ -21,7 +20,7 @@ public class FileSearchTests
 
             var policy = new Policy(directory.FullName, new());
 
-            var tools = new Toolbox(directory.FullName, new Skills([]), policy, pageSize: 3200);
+            var tools = new Toolbox(directory.FullName, new Skills([]), policy, output: new OutputStore(pageSize: 3200));
 
             var result = await tools.ExecuteAsync(new(BuiltinToolNames.ReadFile, """{"path":"long"}"""), default);
 

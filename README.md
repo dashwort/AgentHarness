@@ -15,6 +15,18 @@ dotnet run --project src/AgentHarness.Cli -- --help
 
 Use `tools list`, `skills list`, or `models list` after `--` to explore the CLI. The `examples` folder contains sample configuration and embedding guidance.
 
+## Local package verification
+
+With DotNetStyle, AgentHarness, AgentHarness.Desktop and AgentHarness.Evaluation checked out as sibling folders, run `./scripts/verify-workspace.ps1` in PowerShell 7. It uses a temporary NuGet feed and a fresh package cache, builds the four repositories in Release, runs their tests and executes the offline embedding sample. Use Windows x64 to include the native Studio build. Local packages use the release version. The build uses the package pins committed in each consumer so a stale pin fails verification. No packages are published.
+
+## Checks and recovery
+
+Start a task with `--check "dotnet test"` to require a successful result for that exact command. A normal reply needs no checklist. Work without requested checks is labelled Unverified. The CLI exits unsuccessfully when a required check is missing or fails.
+
+Use `resume ID` with the same workspace, model and permissions. Add budget with `--add-turns 5` or resolve a pending action with `--recover Reconcile --explanation "Inspected the output file"` after checking what happened.
+
+See [planning and evidence](docs/lightweight-task-plans.md), [architecture boundaries](docs/architecture-boundaries.md) and [embedding the runtime](examples/embedding.md).
+
 ## Related projects
 
 - [Studio](https://github.com/dashwort/AgentHarness.Desktop): Windows desktop app.

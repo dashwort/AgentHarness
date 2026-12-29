@@ -1,9 +1,9 @@
-using AgentHarness.Adapters.CodeExecution;
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using AgentHarness.Tests.Models;
 using Xunit;
 
@@ -28,7 +28,7 @@ public class ResumePermissionTests
 
             var model = RecordedResponses.From([new("done")]);
 
-            var runner = new AgentRunner(model, first, first, policy, store, new ContextManager());
+            var runner = new AgentRunner(model, first, store, new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
             var state = await runner.RunAsync(new("resume", "inspect"));
 
@@ -37,7 +37,7 @@ public class ResumePermissionTests
                 Stop = Reason.TurnLimit
             };
 
-            var changed = new AgentRunner(model, second, second, policy, store, new ContextManager());
+            var changed = new AgentRunner(model, second, store, new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
             Assert.Equal(Reason.ConfigurationChanged, (await changed.ResumeAsync("resume")).Stop);
 

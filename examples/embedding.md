@@ -1,38 +1,16 @@
 # Embed the runtime
 
-Reference AgentHarness.Core and AgentHarness.Adapters from a .NET 10 application. Choose an installed Ollama model. Use a workspace you control and a separate private state directory.
+Reference AgentHarness.Composition, AgentHarness.Ports and AgentHarness.Domain at the same version in a .NET 10 console application. Copy [Program.cs](Program.cs) into the application and run `dotnet run`.
+
+The example uses an offline model provider and a temporary read-only workspace. It asks for one file, checks that the tool result reached the model, then prints `Juniper914 (Unverified)`. The host supplied no verification requirements. The package smoke test compiles and runs this same example.
+
+For Ollama, replace the example provider with a configured connection. Use a model installed on your local server.
 
 ```csharp
-using AgentHarness.Adapters.Models;
-using AgentHarness.Adapters.Security;
-using AgentHarness.Adapters.Tools;
-using AgentHarness.Adapters.SessionStorage;
-using AgentHarness.Adapters.SkillCatalog;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
-
-var workspace = Directory.CreateTempSubdirectory().FullName;
-var sessions = new Sessions(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
-var id = Guid.NewGuid().ToString("N");
-var policy = new Policy(workspace, new(Profile.ReadOnly));
-var tools = new Toolbox(workspace, new Skills([]), policy,
-    session: sessions.Folder(id));
 using var http = new HttpClient();
-var server = new Uri("http://localhost:11434");
-var provider = new HttpModel(http, new("qwen3:0.6b"), server, true);
-IAgentRunner runner = new AgentRunner(provider, tools, tools, policy, sessions, new ContextManager(), sessions);
-var state = await runner.RunAsync(new(id, "Say hello", new(Turns: 2)));
-Console.WriteLine(state.Answer);
+var connection = new ProviderConnection(home, "ollama", "http://localhost:11434", "qwen3:8b", null);
+var provider = connection.Connect(http, new Capabilities(connection.Model), think: false);
+await using var session = await factory.ComposeAsync(id, provider, default);
 ```
 
-## Read a file directly
-
-The ReadOnly policy permits file queries without a model.
-
-```csharp
-var direct = new Toolbox(workspace, new Skills([]), policy);
-var listing = await direct.ExecuteAsync(new("list_directory", Wire.Encode(new { path = "." })), default);
-Console.WriteLine(listing.Text);
-```
-
-The runner streams provider deltas through its observer. Supply a custom observer for live display, forwarding events to the session store when you want traces. Pass the caller's cancellation token to RunAsync or ResumeAsync. Implement IModelProvider to supply a streaming model, or pass HttpModel a reusable HttpClient. A custom registry provides tool descriptions and JSON schemas. Its executor receives the selected call after the runner checks the policy. Bridge calls must pass the same policy as direct calls.
+Pass a cancellation token to the runner. To display progress, supply an IExecutionObserver when composing the session. The private diagnostic trace is written independently. Keep state outside the model workspace and protect it because the resumable checkpoint contains message history.

@@ -1,6 +1,6 @@
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Models;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Models;

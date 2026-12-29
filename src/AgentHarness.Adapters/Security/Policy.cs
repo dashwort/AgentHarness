@@ -1,8 +1,8 @@
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Tools;
 using AgentHarness.Adapters.CodeExecution;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Adapters.Security;
 

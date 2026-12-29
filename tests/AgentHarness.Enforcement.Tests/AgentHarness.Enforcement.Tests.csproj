@@ -6,7 +6,10 @@
     <PackageReference Include="TngTech.ArchUnitNET.xUnit" Version="0.13.3" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
     <ProjectReference Include="../../buildtools/AgentHarness.Architecture/AgentHarness.Architecture.csproj" />
-    <ProjectReference Include="../../src/AgentHarness.Core/AgentHarness.Core.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Domain/AgentHarness.Domain.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Ports/AgentHarness.Ports.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Application/AgentHarness.Application.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Composition/AgentHarness.Composition.csproj" />
     <ProjectReference Include="../../src/AgentHarness.Adapters/AgentHarness.Adapters.csproj" />
   </ItemGroup>
 </Project>

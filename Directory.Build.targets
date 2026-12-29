@@ -1,33 +1,33 @@
 <Project>
-  <Target Name="CheckCoreReferences" BeforeTargets="ResolveProjectReferences"
-          Condition="'$(MSBuildProjectName)' == 'AgentHarness.Core'">
-    <ItemGroup>
-      <CoreDependency Include="@(ProjectReference)" Condition="'%(ProjectReference.OutputItemType)' != 'Analyzer'" />
-    </ItemGroup>
-    <Error Condition="'@(CoreDependency)' != ''" Text="Core must depend only on .NET. Move @(CoreDependency) behind an outbound port." />
-  </Target>
   <PropertyGroup>
-    <AllowedHarnessReferences Condition="'$(MSBuildProjectName)' == 'AgentHarness.Adapters'">|AgentHarness.Core|</AllowedHarnessReferences>
-    <AllowedHarnessReferences Condition="'$(MSBuildProjectName)' == 'AgentHarness.Cli'">|AgentHarness.Core|AgentHarness.Adapters|</AllowedHarnessReferences>
+    <AllowedHarnessReferences Condition="'$(MSBuildProjectName)' == 'AgentHarness.Domain'">|</AllowedHarnessReferences>
+    <AllowedHarnessReferences Condition="'$(MSBuildProjectName)' == 'AgentHarness.Ports'">|AgentHarness.Domain|</AllowedHarnessReferences>
+    <AllowedHarnessReferences Condition="'$(MSBuildProjectName)' == 'AgentHarness.Application'">|AgentHarness.Domain|AgentHarness.Ports|</AllowedHarnessReferences>
+    <AllowedHarnessReferences Condition="'$(MSBuildProjectName)' == 'AgentHarness.Protocol'">|AgentHarness.Domain|AgentHarness.Ports|</AllowedHarnessReferences>
+    <AllowedHarnessReferences Condition="'$(MSBuildProjectName)' == 'AgentHarness.Adapters'">|AgentHarness.Domain|AgentHarness.Ports|AgentHarness.Protocol|</AllowedHarnessReferences>
+    <AllowedHarnessReferences Condition="'$(MSBuildProjectName)' == 'AgentHarness.Composition'">|AgentHarness.Domain|AgentHarness.Ports|AgentHarness.Application|AgentHarness.Adapters|AgentHarness.Protocol|</AllowedHarnessReferences>
+    <AllowedHarnessReferences Condition="'$(MSBuildProjectName)' == 'AgentHarness.Cli'">|AgentHarness.Domain|AgentHarness.Ports|AgentHarness.Composition|AgentHarness.Protocol|</AllowedHarnessReferences>
   </PropertyGroup>
-  <Target Name="CheckHarnessReferences" BeforeTargets="ResolveProjectReferences"
+  <Target Name="CheckHarnessReferences" BeforeTargets="IncludeTransitiveProjectReferences;ResolveProjectReferences"
           Condition="'$(AllowedHarnessReferences)' != ''">
     <ItemGroup>
       <ForbiddenHarnessReference Include="@(ProjectReference)"
         Condition="'%(ProjectReference.OutputItemType)' != 'Analyzer' and !$([System.String]::Copy('$(AllowedHarnessReferences)').Contains('|%(ProjectReference.Filename)|'))" />
+      <ForbiddenHarnessReference Include="@(PackageReference)"
+        Condition="$([System.String]::Copy('%(PackageReference.Identity)').ToUpperInvariant().StartsWith('AGENTHARNESS.')) and !$([System.String]::Copy('$(AllowedHarnessReferences)').ToUpperInvariant().Contains($([System.String]::Copy('|%(PackageReference.Identity)|').ToUpperInvariant())))" />
     </ItemGroup>
     <Error Condition="'@(ForbiddenHarnessReference)' != ''"
            Text="$(MSBuildProjectName) cannot reference @(ForbiddenHarnessReference). Use a Core port or wire dependencies at the application boundary." />
   </Target>
   <Target Name="CheckCorePackages" BeforeTargets="CollectPackageReferences;PrepareForBuild"
-          Condition="'$(MSBuildProjectName)' == 'AgentHarness.Core'">
+          Condition="'$(MSBuildProjectName)' == 'AgentHarness.Domain' or '$(MSBuildProjectName)' == 'AgentHarness.Ports' or '$(MSBuildProjectName)' == 'AgentHarness.Application'">
     <ItemGroup>
       <CoreExternalPackage Include="@(PackageReference)" Condition="'%(PackageReference.Identity)' != 'DotNetStyle' and '%(PackageReference.Identity)' != 'Nerdbank.GitVersioning' and ('%(PackageReference.Identity)' != 'ReferenceTrimmer' or '$(DependencyCleanupAnalysis)' != 'true')" />
     </ItemGroup>
     <Error Condition="'@(CoreExternalPackage)' != ''"
            Text="Core must depend only on .NET. Move external packages behind an outbound port: @(CoreExternalPackage)." />
   </Target>
-  <ItemGroup Condition="'$(MSBuildProjectName)' == 'AgentHarness.Core' or '$(MSBuildProjectName)' == 'AgentHarness.Adapters'">
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'AgentHarness.Domain' or '$(MSBuildProjectName)' == 'AgentHarness.Ports' or '$(MSBuildProjectName)' == 'AgentHarness.Application' or '$(MSBuildProjectName)' == 'AgentHarness.Adapters'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)buildtools/AgentHarness.Architecture/AgentHarness.Architecture.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
