@@ -1,0 +1,15 @@
+{
+  "provider": "ollama",
+  "model": "qwen3.5:9b",
+  "endpoint": "http://localhost:11434",
+  "permissions": {
+    "access": "Project"
+  },
+  "limits": {
+    "turns": 20,
+    "actions": 32,
+    "tokens": 60000,
+    "seconds": 300,
+    "context": 8192
+  }
+}

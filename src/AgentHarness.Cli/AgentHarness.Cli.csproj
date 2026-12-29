@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentHarness.Tests" />
+    <Content Include="../../skills/**/*" Link="skills/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../../src/AgentHarness.Core/AgentHarness.Core.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Adapters/AgentHarness.Adapters.csproj" />
+  </ItemGroup>
+</Project>
