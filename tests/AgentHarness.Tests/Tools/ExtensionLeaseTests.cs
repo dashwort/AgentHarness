@@ -1,0 +1,109 @@
+using AgentHarness.Tests.Models;
+using AgentHarness.Adapters.SessionStorage;
+using AgentHarness.Core.Application;
+using AgentHarness.Core.Domain;
+using AgentHarness.Tests.Runtime;
+using Xunit;
+
+namespace AgentHarness.Tests.Tools;
+
+public class ExtensionLeaseTests
+{
+    [Fact]
+    public async Task FailedLeaseAndDuplicateRunPreservePendingSession()
+    {
+        var root = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            var sessions = new Sessions(root.FullName);
+
+            var tools = new GroupedReadTools();
+
+            var extensions = new SessionExtensions(sessions.Folder("retry"));
+
+            var model = RecordedResponses.From([new(""), new("done")]);
+
+            var runner = new AgentRunner(model, tools, tools, tools, sessions, new ContextManager(), extensions: extensions);
+
+            var request = new Request("retry", "run", new(Retries: 0));
+
+            Assert.Equal(Reason.ModelError, (await runner.RunAsync(request)).Stop);
+
+            string path = Path.Combine(extensions.Root, "instructions.md");
+
+            File.WriteAllText(path, "valid");
+
+            extensions.Checkpoint();
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(request));
+
+            Assert.Equal("valid", File.ReadAllText(path));
+
+            File.WriteAllText(path, "changed");
+
+            await using (await sessions.LeaseAsync("retry", default))
+            {
+                await Assert.ThrowsAsync<IOException>(() => runner.ResumeAsync("retry"));
+            }
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => runner.ResumeAsync("retry"));
+
+            File.WriteAllText(path, "valid");
+
+            Assert.Equal(Reason.Completed, (await runner.ResumeAsync("retry")).Stop);
+
+            Assert.False(Directory.Exists(extensions.Root));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task CleansCompletedOrphansAndRejectsDuplicatesUnderLease()
+    {
+        var root = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            var sessions = new Sessions(root.FullName);
+
+            var tools = new GroupedReadTools();
+
+            var extensions = new SessionExtensions(sessions.Folder("session"));
+
+            var runner = new AgentRunner(RecordedResponses.From([new("done")]), tools, tools, tools, sessions, new ContextManager(), extensions: extensions);
+
+            await using (await sessions.LeaseAsync("session", default))
+            {
+                await Assert.ThrowsAsync<IOException>(() => runner.RunAsync(new("session", "run")));
+
+                Assert.False(Directory.Exists(extensions.Root));
+            }
+
+            Directory.CreateDirectory(extensions.Root);
+
+            await runner.RunAsync(new("session", "run"));
+
+            Assert.False(Directory.Exists(extensions.Root));
+
+            Directory.CreateDirectory(extensions.Root);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(new("session", "duplicate")));
+
+            Assert.False(Directory.Exists(extensions.Root));
+
+            Directory.CreateDirectory(extensions.Root);
+
+            Assert.Equal(Reason.Completed, (await runner.ResumeAsync("session")).Stop);
+
+            Assert.False(Directory.Exists(extensions.Root));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+}

@@ -1,0 +1,140 @@
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
+
+namespace AgentHarness.Architecture;
+
+/// <summary>Checks AgentHarness port, folder and dependency boundaries.</summary>
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class ArchitectureAnalyzer : DiagnosticAnalyzer
+{
+    private static readonly DiagnosticDescriptor Placement = Rule("AH007", "Place '{0}' under {1}");
+    private static readonly DiagnosticDescriptor Dependency = Rule("AH008", "Move '{0}' behind an outbound port in Core and implement it in Adapters");
+
+    private static readonly DiagnosticDescriptor OutboundPort = Rule("AH009", "Implement outbound port '{0}' in Adapters instead of Core");
+    /// <inheritdoc/>
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Placement, Dependency, OutboundPort];
+
+    /// <inheritdoc/>
+    public override void Initialize(AnalysisContext context)
+    {
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+
+        context.EnableConcurrentExecution();
+
+        context.RegisterSyntaxNodeAction(CheckPlacement, SyntaxKind.ClassDeclaration, SyntaxKind.StructDeclaration,
+            SyntaxKind.InterfaceDeclaration, SyntaxKind.EnumDeclaration, SyntaxKind.RecordDeclaration,
+            SyntaxKind.RecordStructDeclaration);
+
+        context.RegisterCompilationStartAction(RegisterCoreChecks);
+    }
+
+    private static void CheckPlacement(SyntaxNodeAnalysisContext context)
+    {
+        var type = (BaseTypeDeclarationSyntax)context.Node;
+
+        CheckFolder(context, type, type.Identifier.ValueText);
+    }
+
+    private static DiagnosticDescriptor Rule(string id, string message)
+    {
+        var result = new DiagnosticDescriptor(id, message, message, "Readability", DiagnosticSeverity.Error, true);
+
+        return result;
+    }
+
+    private static void CheckFolder(SyntaxNodeAnalysisContext context, BaseTypeDeclarationSyntax type, string name)
+    {
+        string? project = context.Compilation.AssemblyName;
+
+        string folder = ProjectFolder(context, type.SyntaxTree);
+
+        string[] allowed = project switch
+        {
+            "AgentHarness.Core" when type is InterfaceDeclarationSyntax => ["Ports/Inbound/", "Ports/Outbound/"],
+            "AgentHarness.Core" => ["Domain/", "Application/"],
+            "AgentHarness.Adapters" => ["Models/", "CodeExecution/", "Security/", "Tools/", "SessionStorage/", "SkillCatalog/"],
+            _ => []
+        };
+
+        if (allowed.Length > 0 && !allowed.Any(prefix => folder.StartsWith(prefix, StringComparison.Ordinal)))
+        {
+            string destinations = string.Join(" or ", allowed);
+
+            context.ReportDiagnostic(Diagnostic.Create(Placement, type.Identifier.GetLocation(), name, destinations));
+
+        }
+    }
+
+    private static string ProjectFolder(SyntaxNodeAnalysisContext context, SyntaxTree tree)
+    {
+        string path = tree.FilePath.Replace('\\', '/');
+
+        context.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("build_property.ProjectDir", out var root);
+
+        if (root != null && path.StartsWith(root.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))
+        {
+            path = path.Substring(root.Length);
+
+        }
+
+        var result = path.Substring(0, path.LastIndexOf('/') + 1);
+
+        return result;
+    }
+
+    private static void RegisterCoreChecks(CompilationStartAnalysisContext context)
+    {
+        if (context.Compilation.AssemblyName == "AgentHarness.Core")
+        {
+            context.RegisterSyntaxNodeAction(CheckDependency, SyntaxKind.IdentifierName, SyntaxKind.GenericName);
+
+            context.RegisterSyntaxNodeAction(CheckPortImplementation, SyntaxKind.SimpleBaseType);
+
+        }
+    }
+
+    private static void CheckPortImplementation(SyntaxNodeAnalysisContext context)
+    {
+        var baseType = (SimpleBaseTypeSyntax)context.Node;
+
+        var contract = context.SemanticModel.GetTypeInfo(baseType.Type, context.CancellationToken).Type;
+
+        if (contract?.TypeKind != TypeKind.Interface)
+        {
+            return;
+
+        }
+
+        foreach (var declaration in contract.DeclaringSyntaxReferences)
+        {
+            string folder = ProjectFolder(context, declaration.SyntaxTree);
+
+            if (folder.StartsWith("Ports/Outbound/", StringComparison.Ordinal))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(OutboundPort, baseType.GetLocation(), contract.Name));
+
+            }
+        }
+    }
+
+    private static void CheckDependency(SyntaxNodeAnalysisContext context)
+    {
+        var symbol = context.SemanticModel.GetSymbolInfo(context.Node, context.CancellationToken).Symbol;
+
+        var type = symbol as INamedTypeSymbol ?? symbol?.ContainingType;
+
+        string? name = type?.ToDisplayString();
+
+        string[] forbidden = ["System.IO.File", "System.IO.Directory", "System.IO.FileInfo", "System.IO.DirectoryInfo",
+            "System.IO.FileStream", "System.Net.Http.HttpClient", "System.Diagnostics.Process", "System.Net.Sockets.Socket"];
+
+        if (type != null && name != null && forbidden.Contains(name))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Dependency, context.Node.GetLocation(), type.Name));
+
+        }
+    }
+}

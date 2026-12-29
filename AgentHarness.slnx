@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="buildtools/AgentHarness.Architecture/AgentHarness.Architecture.csproj" />
+  <Project Path="src/AgentHarness.Adapters/AgentHarness.Adapters.csproj" />
+  <Project Path="src/AgentHarness.Cli/AgentHarness.Cli.csproj" />
+  <Project Path="src/AgentHarness.Core/AgentHarness.Core.csproj" />
+  <Project Path="tests/AgentHarness.Enforcement.Tests/AgentHarness.Enforcement.Tests.csproj" />
+  <Project Path="tests/AgentHarness.Tests/AgentHarness.Tests.csproj" />
+</Solution>
