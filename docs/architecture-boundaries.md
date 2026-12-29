@@ -1,40 +1,31 @@
 # Architecture boundaries
 
-Core contains the domain, application logic and ports. Adapters implement outbound ports.
-The CLI and chat host wire concrete services together. Desktop uses the chat host and
-its permitted adapter dependencies.
+AgentHarness has two inner dependency paths. Application uses Ports and Domain. Ports uses Domain. Domain has no project dependencies. The build rejects external runtime packages in all three.
 
-## Checks
+| Assembly | Responsibility |
+| --- | --- |
+| Domain | Requests, execution state, evidence, outcomes and recovery decisions |
+| Ports | Inbound use cases and outbound contracts for models, tools, storage, diagnostics and the model protocol |
+| Application | Session leases, execution budgets, planning, tool dispatch and context management |
+| Protocol | JSON tool arguments, model text calls, command previews and checkpoint serialization |
+| Adapters | Model transports, permissions, workspace I/O, session storage and skill discovery |
+| Composition | Construct a session-scoped object graph from host configuration |
+| Cli | Parse options, collect approval decisions and present results |
 
-- Directory.Build.targets checks production project references and prevents external
-  package references in Core. The build-time readability analyzer is allowed.
-- ArchUnitNET checks dependency direction between Core, Adapters and Chat.
-- Source boundary tests check Domain and Ports against forbidden Core layers. These
-  tests use Roslyn symbols and source locations.
-- Namespace layout tests check each type against its project and folder path.
-  The CLI entry point stays in the global namespace.
-- A source test limits construction of port adapters to the CLI wiring files and
-  ChatAgentHost. It checks explicit and target-typed construction.
-- The existing readability analyzer blocks direct infrastructure APIs in Core and
-  outbound port implementations in Core.
+## Adding a capability
 
-Ports cannot depend on Application. Each session store must provide its own lease.
+1. Write a failing behavior test. Keep the decision in Domain when it can be expressed using facts alone.
+2. Define the smallest required contract in Ports. Inject it into the use case. Keep transport parsing and operating system calls in outer assemblies.
+3. Implement the adapter. Authorize each action at the point of execution. Declare what it can change using ToolEffect. Unknown effects invalidate prior checks.
+4. Wire the adapter in Composition. The CLI, Studio and Evaluation all use RuntimeFactory. Each RuntimeSession owns its diagnostic writer. Dispose it asynchronously to flush buffered metadata.
+5. Test the production wiring and permission path. Changing a tool selection or model identity must prevent an unsafe resume.
 
-Run the checks with `dotnet test tests/AgentHarness.Enforcement.Tests`. The solution
-test run in CI includes them. The pre-commit hook builds the staged snapshot and runs
-the enforcement tests when the hook is enabled.
+## Studio
 
-When a check fails, move external operations behind a Core port, implement the port
-in Adapters and wire it at the host. Update the allowed project references only
-when the architecture itself changes.
+The WinUI project owns windows, controls, dispatch and dialogs. Workspace owns view models and their service interfaces. StudioAdapters provides persistence, attachments, provider settings and the runtime host. Chat owns conversations, presentation data and approval state. The view models have no reference to WinUI. WorkspaceComposition supplies collaborators by constructor. XAML backing classes are the only handwritten partial classes.
 
-## Source layout
+## Verification
 
-Use folders and matching namespaces for meaningful responsibilities. For example,
-Core/Ports/Outbound uses AgentHarness.Core.Ports.Outbound and Adapters/Tools
-uses AgentHarness.Adapters.Tools. Desktop XAML classes and their directly bound
-text helper stay in the root namespace. Other desktop types are grouped by role.
+Run `dotnet test -c Release -m:1` in each repository. The reference rules in Directory.Build.targets apply to project and package references. Runtime assembly tests check that Domain, Ports and Application do not reference System.Text.Json or Protocol. Source tests enforce namespace layout and restrict concrete adapter construction. DotNetStyle is a private build dependency.
 
-Moving a public type changes its C# name. Keep wire IDs, resource names and saved
-session identities stable when moving types. Built-in model identities are checked
-by focused tests where they depend on the old name.
+Use the current checkpoint and project formats. Unsupported files must be rejected without rewriting the originals. A tool that may have changed resources before failing stays pending until the operator resolves the outcome.

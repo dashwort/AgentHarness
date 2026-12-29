@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>AgentHarness Composition.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.13" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <ProjectReference Include="../../src/AgentHarness.Domain/AgentHarness.Domain.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Ports/AgentHarness.Ports.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Application/AgentHarness.Application.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Adapters/AgentHarness.Adapters.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AgentHarness.Protocol/AgentHarness.Protocol.csproj" />
+  </ItemGroup>
+</Project>

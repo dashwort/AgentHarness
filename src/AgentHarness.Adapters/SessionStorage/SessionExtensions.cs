@@ -4,7 +4,7 @@ using System.Text;
 namespace AgentHarness.Adapters.SessionStorage;
 
 /// <summary>Stores temporary extensions for one session outside the workspace.</summary>
-public sealed class SessionExtensions : AgentHarness.Core.Ports.Outbound.ISessionResources
+public sealed class SessionExtensions : AgentHarness.Ports.Outbound.ISessionResources
 {
     private readonly string _manifest;
 

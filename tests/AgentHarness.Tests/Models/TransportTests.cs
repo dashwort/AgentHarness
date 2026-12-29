@@ -1,11 +1,11 @@
-using AgentHarness.Adapters.CodeExecution;
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Models;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SessionStorage;
 using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Models;
@@ -47,7 +47,7 @@ public class TransportTests
             AgentRunner Make(string path)
             {
                 AgentRunner returnValue = new(new HttpModel(client, new("test", Streaming: false), new(path), true),
-                tools, tools, policy, sessions, new ContextManager());
+                tools, sessions, new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
                 return returnValue;
             }

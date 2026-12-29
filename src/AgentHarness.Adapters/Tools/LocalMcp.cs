@@ -1,8 +1,9 @@
+using AgentHarness.Ports.Outbound;
+using AgentHarness.Protocol;
 using System.Text.Json;
 using AgentHarness.Adapters.CodeExecution;
 using AgentHarness.Adapters.Security;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 
 namespace AgentHarness.Adapters.Tools;
 

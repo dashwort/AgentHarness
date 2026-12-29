@@ -1,7 +1,8 @@
+using AgentHarness.Protocol;
 using AgentHarness.Tests.Models;
 using AgentHarness.Adapters.SessionStorage;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using AgentHarness.Tests.Runtime;
 using Xunit;
 
@@ -24,7 +25,7 @@ public class ExtensionLeaseTests
 
             var model = RecordedResponses.From([new(""), new("done")]);
 
-            var runner = new AgentRunner(model, tools, tools, tools, sessions, new ContextManager(), extensions: extensions);
+            var runner = new AgentRunner(model, tools, sessions, new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()), extensions: extensions);
 
             var request = new Request("retry", "run", new(Retries: 0));
 
@@ -74,7 +75,7 @@ public class ExtensionLeaseTests
 
             var extensions = new SessionExtensions(sessions.Folder("session"));
 
-            var runner = new AgentRunner(RecordedResponses.From([new("done")]), tools, tools, tools, sessions, new ContextManager(), extensions: extensions);
+            var runner = new AgentRunner(RecordedResponses.From([new("done")]), tools, sessions, new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()), extensions: extensions);
 
             await using (await sessions.LeaseAsync("session", default))
             {

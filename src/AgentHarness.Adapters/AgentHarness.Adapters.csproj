@@ -8,9 +8,14 @@
     <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/AgentHarness.Core/AgentHarness.Core.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Domain/AgentHarness.Domain.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Ports/AgentHarness.Ports.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Models.tsv" />
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AgentHarness.Protocol/AgentHarness.Protocol.csproj" />
   </ItemGroup>
 </Project>

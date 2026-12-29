@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>AgentHarness Application.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <ProjectReference Include="../../src/AgentHarness.Domain/AgentHarness.Domain.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Ports/AgentHarness.Ports.csproj" />
+  </ItemGroup>
+</Project>

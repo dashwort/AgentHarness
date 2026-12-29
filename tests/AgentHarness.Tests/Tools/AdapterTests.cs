@@ -1,9 +1,8 @@
-using AgentHarness.Adapters.CodeExecution;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SessionStorage;
 using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Tools;
@@ -79,9 +78,28 @@ public class AdapterTests : IDisposable
 
         Assert.Equal("goal", (await sessions.LoadAsync("abc", default))!.Request.Objective);
 
-        await sessions.ObserveAsync(new("abc", "delta", "sk-abcdef123456789"), default);
+        await using (var trace = new SessionTrace(sessions.Folder("abc")))
+        {
+            await trace.ObserveAsync(new("abc", "delta", "sk-abcdef123456789"), default);
+        }
 
         Assert.DoesNotContain("abcdef", File.ReadAllText(Path.Combine(_root, "abc", "trace.jsonl")));
+    }
+
+    [Fact]
+    public async Task RejectsUnmarkedCheckpointWithoutModifyingIt()
+    {
+        var sessions = new Sessions(_root);
+
+        var checkpoint = Path.Combine(sessions.Folder("old"), "checkpoint.json");
+
+        const string obsolete = """{"request":{"id":"old","objective":"hello"}}""";
+
+        await File.WriteAllTextAsync(checkpoint, obsolete);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => sessions.LoadAsync("old", default).AsTask());
+
+        Assert.Equal(obsolete, await File.ReadAllTextAsync(checkpoint));
     }
 
     public void Dispose()

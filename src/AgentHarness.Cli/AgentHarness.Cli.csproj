@@ -1,9 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <PropertyGroup><OutputType>Exe</OutputType><DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences></PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="AgentHarness.Tests" />
     <Content Include="../../skills/**/*" Link="skills/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <ProjectReference Include="../../src/AgentHarness.Core/AgentHarness.Core.csproj" />
-    <ProjectReference Include="../../src/AgentHarness.Adapters/AgentHarness.Adapters.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Domain/AgentHarness.Domain.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Ports/AgentHarness.Ports.csproj" />
+    <ProjectReference Include="../../src/AgentHarness.Composition/AgentHarness.Composition.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AgentHarness.Protocol/AgentHarness.Protocol.csproj" />
   </ItemGroup>
 </Project>

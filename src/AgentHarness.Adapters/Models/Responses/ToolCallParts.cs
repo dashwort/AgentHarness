@@ -1,6 +1,7 @@
+using AgentHarness.Protocol;
 using System.Text.Json;
 using System.Text;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 
 namespace AgentHarness.Adapters.Models.Responses;
 

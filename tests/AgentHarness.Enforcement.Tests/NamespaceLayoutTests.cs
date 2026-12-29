@@ -12,7 +12,11 @@ public sealed class NamespaceLayoutTests
         "buildtools/AgentHarness.Architecture",
         "src/AgentHarness.Adapters",
         "src/AgentHarness.Cli",
-        "src/AgentHarness.Core",
+        "src/AgentHarness.Domain",
+        "src/AgentHarness.Ports",
+        "src/AgentHarness.Protocol",
+        "src/AgentHarness.Application",
+        "src/AgentHarness.Composition",
         "tests/AgentHarness.Enforcement.Tests",
         "tests/AgentHarness.Tests"
     ];

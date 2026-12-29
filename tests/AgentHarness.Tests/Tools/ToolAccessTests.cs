@@ -1,4 +1,4 @@
-using AgentHarness.Adapters.CodeExecution;
+using AgentHarness.Protocol;
 using AgentHarness.Adapters.Models;
 using AgentHarness.Adapters.Models.Providers;
 using AgentHarness.Adapters.Security;
@@ -7,9 +7,9 @@ using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
 using AgentHarness.Tests.Models;
 using System.Text.Json;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Application;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Outbound;
 using Xunit;
 
 namespace AgentHarness.Tests.Tools;
@@ -50,7 +50,7 @@ public class ToolAccessTests : IDisposable
 
         var extensions = new SessionExtensions(_root);
 
-        var task = new TaskTools(tools, policy, extensions);
+        var task = new TaskTools(tools, extensions);
 
         Assert.Equal(Reads, tools.Tools.Where(t => t.Initial).Select(t => t.Name));
 
@@ -88,11 +88,11 @@ public class ToolAccessTests : IDisposable
 
         var extensions = new SessionExtensions(_root);
 
-        var registry = new TaskTools(tools, policy, extensions);
+        var registry = new TaskTools(tools, extensions);
 
         var state = new State(new("test", "Inspect"), policy.Summary, "model", [], [], new());
 
-        var frame = new TaskContext(new ContextManager(), extensions).Build(state, [.. registry.Tools.Where(t => t.Initial)], 8192);
+        var frame = new TaskContext(new ContextManager(new JsonModelProtocol()), extensions).Build(state, [.. registry.Tools.Where(t => t.Initial)], 8192);
 
         Assert.Equal(["read_file"], frame.Input.Tools.Select(t => t.Name));
 
@@ -113,11 +113,11 @@ public class ToolAccessTests : IDisposable
 
         var tools = Create(policy);
 
-        var registry = new TaskTools(tools, policy, new SessionExtensions(_root));
+        var registry = new TaskTools(tools, new SessionExtensions(_root));
 
         Assert.DoesNotContain(registry.Tools, t => Reads.Contains(t.Name) || Blocked.Contains(t.Name));
 
-        var empty = new TaskTools(Create(policy, []), policy, new SessionExtensions(_root));
+        var empty = new TaskTools(Create(policy, []), new SessionExtensions(_root));
 
         Assert.Empty(empty.Tools);
 
@@ -178,11 +178,11 @@ public class ToolAccessTests : IDisposable
     {
         var policy = new Policy(_root, new(mode), Confirm);
 
-        var registry = new TaskTools(Create(policy), policy, new SessionExtensions(_root));
+        var registry = new TaskTools(Create(policy), new SessionExtensions(_root));
 
         var state = new State(new("test", "Inspect"), policy.Summary, "model", [], [], new());
 
-        var context = new TaskContext(new ContextManager(), new SessionExtensions(_root), registry);
+        var context = new TaskContext(new ContextManager(new JsonModelProtocol()), new SessionExtensions(_root), registry);
 
         var frame = context.Build(state, [.. registry.Tools.Where(t => t.Initial)], 8192);
 
@@ -260,7 +260,7 @@ public class ToolAccessTests : IDisposable
 
         var workspace = Create(policy);
 
-        var wrapped = new TaskTools(workspace, policy, new SessionExtensions(_root));
+        var wrapped = new TaskTools(workspace, new SessionExtensions(_root));
 
         Assert.Equal(workspace.Tools, wrapped.Tools.Where(t => !t.Name.StartsWith("task_", StringComparison.Ordinal)));
     }
@@ -299,13 +299,21 @@ public class ToolAccessTests : IDisposable
 
         var tools = Create(policy, ["read_file", "task_read", "task_run"]);
 
-        var registry = new TaskTools(tools, policy, new SessionExtensions(_root));
+        var registry = new TaskTools(tools, new SessionExtensions(_root));
 
         Assert.Equal(["read_file", "task_read"], registry.Tools.Where(t => t.Initial).Select(t => t.Name));
 
         Assert.DoesNotContain(registry.Tools, t => t.Name == "task_run");
 
-        Assert.False(await registry.AllowAsync(new("write_file"), default));
+        Assert.True((await registry.ExecuteAsync(new("write_file"), default)).Denied);
+    }
+
+    [Fact]
+    public void ToolRoutingCannotAcceptADifferentPermissionPolicy()
+    {
+        var constructor = Assert.Single(typeof(TaskTools).GetConstructors());
+
+        Assert.DoesNotContain(constructor.GetParameters(), parameter => parameter.ParameterType == typeof(Policy));
     }
 
     [Fact]
@@ -313,13 +321,51 @@ public class ToolAccessTests : IDisposable
     {
         var policy = new Policy(_root, new(Profile.ReadOnly));
 
-        var other = new Policy(_root, new(Profile.Project));
+        var box = new TaskTools(Create(policy), new SessionExtensions(_root));
 
-        var box = Create(policy);
-
-        Assert.Throws<ArgumentException>(() => new TaskTools(box, other, new SessionExtensions(_root)));
+        Assert.DoesNotContain(box.Tools, tool => tool.Name == TaskToolNames.Write);
 
         Assert.True((await box.ExecuteAsync(new("write_file"), default)).Denied);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExtensionCannotRepeatAfterHandlerOrOutputStorageFailure(bool handlerFails)
+    {
+        int executions = 0;
+
+        var custom = new HostTool(new("custom", "Update an external resource"), (_, _) =>
+        {
+            executions++;
+
+            if (handlerFails)
+            {
+                throw new IOException("Lost acknowledgment");
+            }
+
+            var large = ValueTask.FromResult(new Output(new string('x', 5000)));
+
+            return large;
+        }, AllowInFullAccess: true);
+
+        var policy = new Policy(_root, new(Profile.FullAccess));
+
+        var output = new OutputStore(Path.Combine(_root, "missing"));
+
+        var tools = new Toolbox(_root, new Skills([]), policy, [custom], output, ["custom"]);
+
+        var model = RecordedResponses.From([new(Call: new("custom")), new(Call: new("custom")), new("done")]);
+
+        var runner = new AgentRunner(model, tools, new AgentHarness.Tests.Runtime.RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
+
+        var state = await runner.RunAsync(new("unknown", "update"));
+
+        Assert.Equal(Reason.AmbiguousAction, state.Stop);
+
+        Assert.Equal("custom", state.Pending?.Name);
+
+        Assert.Equal(1, executions);
     }
 
     [Fact]

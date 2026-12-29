@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 
 namespace AgentHarness.Adapters.Models.Providers;
 

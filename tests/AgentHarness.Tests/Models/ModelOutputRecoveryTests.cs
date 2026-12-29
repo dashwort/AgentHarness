@@ -1,5 +1,6 @@
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Protocol;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using AgentHarness.Tests.Runtime;
 using Xunit;
 
@@ -19,11 +20,31 @@ public class ModelOutputRecoveryTests
     {
         var tools = new RunnerCounter();
 
-        var runner = new AgentRunner(RecordedResponses.From([new(reply)]), tools, tools, new RunnerPolicy(), new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(RecordedResponses.From([new(reply)]), tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("suffix", objective));
 
         Assert.Equal(expected, state.Answer);
+    }
+
+    [Fact]
+    public async Task TextToolCallsCountTheirOriginalOutputOnce()
+    {
+        const string command = """{"name":"count","arguments":{}}""";
+
+        var model = RecordedResponses.From([new(command), new("done", OutputTokens: 1)]);
+
+        var tools = new RunnerCounter();
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(model, tools, new RunnerStore(), protocol, new ContextManager(protocol));
+
+        var state = await runner.RunAsync(new("tokens", "Count once"));
+
+        Assert.Equal(1, tools.Count);
+
+        Assert.Equal(TextBudget.Estimate(command) + 1, state.Metrics.OutputTokens);
     }
 
     [Fact]
@@ -33,7 +54,7 @@ public class ModelOutputRecoveryTests
 
         var tools = new RunnerCounter();
 
-        var runner = new AgentRunner(model, tools, tools, new RunnerPolicy(), new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("empty", "say done"));
 
@@ -51,7 +72,7 @@ public class ModelOutputRecoveryTests
 
         var tools = new RunnerCounter();
 
-        var runner = new AgentRunner(model, tools, tools, new RunnerPolicy(), new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("tags", "Return the value only"));
 
@@ -67,7 +88,7 @@ public class ModelOutputRecoveryTests
 
         var tools = new RunnerCounter();
 
-        var runner = new AgentRunner(model, tools, tools, new RunnerPolicy(), new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("literal", "Return this literal text: " + markup));
 
@@ -83,7 +104,7 @@ public class ModelOutputRecoveryTests
 
         var tools = new RunnerCounter();
 
-        var runner = new AgentRunner(model, tools, tools, new RunnerPolicy(), new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("xml", "Return XML with function and parameter elements"));
 
@@ -98,7 +119,7 @@ public class ModelOutputRecoveryTests
 
         var tools = new RunnerCounter();
 
-        var runner = new AgentRunner(model, tools, tools, new RunnerPolicy(), new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("tags-only", "Say done"));
 
@@ -118,7 +139,7 @@ public class ModelOutputRecoveryTests
 
         var tools = new RunnerCounter();
 
-        var runner = new AgentRunner(model, tools, tools, new RunnerPolicy(), new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("budget", "Say done", new Limits(Tokens: 5000)));
 
@@ -134,7 +155,7 @@ public class ModelOutputRecoveryTests
 
         var tools = new RunnerCounter();
 
-        var runner = new AgentRunner(model, tools, tools, new RunnerPolicy(), new RunnerStore(), new ContextManager());
+        var runner = new AgentRunner(model, tools, new RunnerStore(), new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
         var state = await runner.RunAsync(new("bare", "Say done"));
 

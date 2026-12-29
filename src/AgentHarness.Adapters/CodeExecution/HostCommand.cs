@@ -1,7 +1,7 @@
+using AgentHarness.Protocol;
 using System.Collections.Immutable;
 using AgentHarness.Adapters.Security;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Domain;
 
 namespace AgentHarness.Adapters.CodeExecution;
 
@@ -90,18 +90,5 @@ public sealed class HostCommand
         var result = Processes.Run(request.Folder, request.Shell, request.Arguments, request.TimeoutSeconds, token, progress: request.Progress);
 
         return result;
-    }
-
-    /// <summary>Displays the entire request with control characters escaped.</summary>
-    public static string Preview(Call review)
-    {
-        string message = "The command, scripts and child processes run with your host permissions. " +
-            "They can access files outside the project and use the network.\n" +
-            "Folder: " + Wire.Encode(review.Require("folder")) + "\n" +
-            "Shell: " + Wire.Encode(review.Require("shell")) + " " + review.Require("arguments") + "\n" +
-            "Timeout: " + review.Require("timeoutSeconds") + " seconds or remaining run time, whichever is shorter.\n" +
-            "Command: " + Wire.Encode(review.Require("command"));
-
-        return message;
     }
 }

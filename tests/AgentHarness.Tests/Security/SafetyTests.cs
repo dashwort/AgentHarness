@@ -1,11 +1,12 @@
+using AgentHarness.Protocol;
 using AgentHarness.Tests.Models;
 using AgentHarness.Adapters.CodeExecution;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SessionStorage;
 using AgentHarness.Adapters.SkillCatalog;
 using AgentHarness.Adapters.Tools;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using Xunit;
 
 namespace AgentHarness.Tests.Security;
@@ -86,7 +87,7 @@ public sealed class SafetyTests : IDisposable
             var provider = RecordedResponses.From([ToolRequest(BuiltinToolNames.SearchTools, new { query = BuiltinToolNames.WriteFile }),
                 ToolRequest(BuiltinToolNames.WriteFile, new { path = "result", content = "test" }), new("done")]);
 
-            var runner = new AgentRunner(provider, tools, tools, policy, sessions, new ContextManager());
+            var runner = new AgentRunner(provider, tools, sessions, new JsonModelProtocol(), new ContextManager(new JsonModelProtocol()));
 
             var state = await runner.RunAsync(new(review.ToString(), "save"), default);
 

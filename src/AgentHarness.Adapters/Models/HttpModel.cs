@@ -1,11 +1,11 @@
+using AgentHarness.Protocol;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text;
 using AgentHarness.Adapters.Models.Responses;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Outbound;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Adapters.Models;
 
@@ -99,7 +99,10 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
 
             if (textTools)
             {
-                yield return new(InputTokens: totalInput, OutputTokens: totalOutput);
+                yield return new(InputTokens: totalInput, OutputTokens: totalOutput)
+                {
+                    TextTools = true
+                };
             }
 
             break;
@@ -121,7 +124,9 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
     private async IAsyncEnumerable<Delta> StreamResponse(ModelInput input, bool textTools,
         [EnumeratorCancellation] CancellationToken token)
     {
-        var body = BuildBody(input, textTools);
+        var body = new ChatRequest(capabilities, ollama, think, effort).BuildBody(input, textTools);
+
+        var decoder = new ChatResponse(capabilities, ollama);
 
         using var request = CreateRequest(body);
 
@@ -141,14 +146,14 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
 
         while (!done)
         {
-            var line = await ReadLine(reader, token);
+            var line = await decoder.ReadLine(reader, token);
 
             if (line == null)
             {
                 break;
             }
 
-            line = NormalizeLine(line);
+            line = decoder.NormalizeLine(line);
 
             done = line == "[DONE]";
 
@@ -157,7 +162,7 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
                 break;
             }
 
-            if (IsIgnoredLine(line))
+            if (ChatResponse.IsIgnoredLine(line))
             {
                 continue;
             }
@@ -170,7 +175,7 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
 
             done = await ReportThinkingAsync(root, token);
 
-            foreach (var delta in ParseChunk(root, name, arguments, parts))
+            foreach (var delta in decoder.ParseChunk(root, name, arguments, parts))
             {
                 yield return delta;
             }
@@ -239,201 +244,6 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
         }
     }
 
-    Dictionary<string, object> BuildBody(ModelInput input, bool textTools)
-    {
-        var messages = BuildMessages(input, textTools);
-
-        var tools = input.Tools.Select(t => new
-        {
-            type = "function",
-            function = new
-            {
-                name = t.Name,
-                description = t.Description,
-                parameters = JsonSerializer.Deserialize<JsonElement>(t.Schema)
-            }
-        }).ToArray();
-
-        var body = new Dictionary<string, object>
-        {
-            ["model"] = capabilities.Model,
-            ["messages"] = messages,
-            ["stream"] = capabilities.Streaming
-        };
-
-        if (capabilities.Structured && !textTools && tools.Length > 0)
-        {
-            body["tools"] = tools;
-        }
-        else if (tools.Length > 0)
-        {
-            messages[0] = new
-            {
-                role = "system",
-                content = input.Messages[0].Text +
-                    "\nFor a tool call reply with only {\"name\":\"tool_name\",\"arguments\":{}}.\nAvailable tools: " + Wire.Encode(tools)
-            };
-        }
-
-        ConfigureOptions(body, input);
-
-        return body;
-    }
-
-    void ConfigureOptions(Dictionary<string, object> body, ModelInput input)
-    {
-        if (ollama)
-        {
-            if (effort is "low" or "medium" or "high")
-            {
-                body["think"] = effort;
-            }
-            else if (effort == null)
-            {
-                body["think"] = think;
-            }
-
-            body["options"] = new
-            {
-                num_predict = input.MaxOutput,
-                num_ctx = capabilities.Window,
-                temperature = 0
-            };
-        }
-        else
-        {
-            body["max_completion_tokens"] = input.MaxOutput;
-
-            if (think)
-            {
-                body["reasoning_effort"] = effort ?? "medium";
-            }
-
-            if (capabilities.Streaming)
-            {
-                body["stream_options"] = new
-                {
-                    include_usage = true
-                };
-            }
-        }
-    }
-
-    List<object> BuildMessages(ModelInput input, bool textTools)
-    {
-        var messages = new List<object>();
-
-        for (int i = 0; i < input.Messages.Length; i++)
-        {
-            var message = input.Messages[i];
-
-            bool toolPosition = input.ToolCallIndices.IsDefault || input.ToolCallIndices.Contains(i);
-
-            bool structuredCall = capabilities.Structured && !textTools && toolPosition;
-
-            if (structuredCall && message.Role == "assistant" && i + 1 < input.Messages.Length)
-            {
-                var call = ParseToolPair(message, input.Messages[i + 1]);
-
-                if (call != null)
-                {
-                    AddToolMessages(messages, call, "call_" + i, input.Messages[++i].Text);
-
-                    continue;
-                }
-            }
-
-            messages.Add(new
-            {
-                role = message.Role,
-                content = message.Text
-            });
-        }
-
-        return messages;
-    }
-
-    internal static Call? ParseToolPair(Message message, Message result)
-    {
-        if (result.Role != "user" || !message.Text.TrimStart().StartsWith('{'))
-        {
-            return null;
-        }
-
-        try
-        {
-            var call = JsonSerializer.Deserialize<Call>(message.Text, Wire.Json);
-
-            if (call == null || string.IsNullOrEmpty(call.Name) || !call.Valid())
-            {
-                return null;
-            }
-
-            bool successful = result.Text.StartsWith(call.Name + " ok: ", StringComparison.Ordinal);
-
-            bool failed = result.Text.StartsWith(call.Name + " failed: ", StringComparison.Ordinal);
-
-            if (successful || failed)
-            {
-                return call;
-            }
-        }
-        catch (JsonException)
-        {
-            // Ordinary assistant text can begin with a JSON fragment.
-        }
-
-        return null;
-    }
-
-    void AddToolMessages(List<object> messages, Call call, string id, string result)
-    {
-        if (ollama)
-        {
-            var function = new
-            {
-                name = call.Name,
-                arguments = JsonSerializer.Deserialize<JsonElement>(call.Arguments)
-            };
-
-            messages.Add(new
-            {
-                role = "assistant",
-                content = "",
-                tool_calls = new[] { new { function } }
-            });
-
-            messages.Add(new
-            {
-                role = "tool",
-                tool_name = call.Name,
-                content = result
-            });
-        }
-        else
-        {
-            var function = new
-            {
-                name = call.Name,
-                arguments = call.Arguments
-            };
-
-            messages.Add(new
-            {
-                role = "assistant",
-                content = "",
-                tool_calls = new[] { new { id, type = "function", function } }
-            });
-
-            messages.Add(new
-            {
-                role = "tool",
-                tool_call_id = id,
-                content = result
-            });
-        }
-    }
-
     HttpRequestMessage CreateRequest(Dictionary<string, object> body)
     {
         var suffix = ollama ? "/api/chat" : "/chat/completions";
@@ -478,138 +288,5 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
         {
             throw new EndOfStreamException("Truncated provider response.");
         }
-    }
-
-    string NormalizeLine(string line)
-    {
-        if (!capabilities.Streaming && IsIgnoredLine(line))
-        {
-            throw new InvalidDataException("Empty provider response.");
-        }
-
-        if (line.StartsWith("data:"))
-        {
-            line = line[5..].TrimStart();
-        }
-
-        return line;
-    }
-
-    async Task<string?> ReadLine(StreamReader reader, CancellationToken token)
-    {
-        if (capabilities.Streaming)
-        {
-            var readLineResult = await reader.ReadLineAsync(token);
-
-            return readLineResult;
-        }
-
-        var remainingText = await reader.ReadToEndAsync(token);
-
-        return remainingText;
-    }
-
-    static bool IsIgnoredLine(string line)
-    {
-        bool empty = string.IsNullOrWhiteSpace(line) || line.StartsWith(':');
-
-        var isIgnoredLineResult = empty || line.StartsWith("event:");
-
-        return isIgnoredLineResult;
-    }
-
-    IEnumerable<Delta> ParseChunk(JsonElement root, StringBuilder name, StringBuilder arguments, ToolCallParts parts)
-    {
-        JsonElement message = default;
-
-        if (ollama)
-        {
-            root.TryGetProperty("message", out message);
-
-            yield return new(InputTokens: Count(root, "prompt_eval_count"), OutputTokens: Count(root, "eval_count"));
-        }
-        else
-        {
-            if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
-            {
-                yield return new(InputTokens: Count(usage, "prompt_tokens"), OutputTokens: Count(usage, "completion_tokens"));
-            }
-
-            if (root.GetProperty("choices").GetArrayLength() > 0)
-            {
-                var property = capabilities.Streaming ? "delta" : "message";
-
-                message = root.GetProperty("choices")[0].GetProperty(property);
-            }
-        }
-
-        foreach (var delta in ParseMessage(message, name, arguments, parts))
-        {
-            yield return delta;
-        }
-    }
-
-    IEnumerable<Delta> ParseMessage(JsonElement message, StringBuilder name, StringBuilder arguments, ToolCallParts parts)
-    {
-        if (message.ValueKind != JsonValueKind.Object)
-        {
-            yield break;
-        }
-
-        if (message.TryGetProperty("content", out var content))
-        {
-            yield return new(content.ToString());
-        }
-
-        if (!message.TryGetProperty("tool_calls", out var calls) || calls.ValueKind != JsonValueKind.Array)
-        {
-            yield break;
-        }
-
-        bool indexedOllama = ollama && calls.EnumerateArray().All(item =>
-            item.TryGetProperty("function", out var function) && function.TryGetProperty("index", out _));
-
-        if (!ollama || indexedOllama)
-        {
-            parts.Add(calls);
-
-            yield break;
-        }
-
-        foreach (var item in calls.EnumerateArray())
-        {
-            // Ollama can emit additional complete calls in later chunks. Keep the first.
-            if (ollama && name.Length > 0)
-            {
-                continue;
-            }
-
-            var function = item.GetProperty("function");
-
-            if (function.TryGetProperty("name", out var keyName))
-            {
-                name.Append(keyName.ToString());
-            }
-
-            if (function.TryGetProperty("arguments", out var args))
-            {
-                arguments.Append(args.ToString());
-            }
-
-            if (arguments.Length > 128000)
-            {
-                throw new InvalidDataException("Oversized tool call.");
-            }
-        }
-    }
-
-    static int? Count(JsonElement item, string key)
-    {
-        if (item.TryGetProperty(key, out var value) && value.TryGetInt32(out int count))
-        {
-            return count;
-        }
-
-        return null;
     }
 }

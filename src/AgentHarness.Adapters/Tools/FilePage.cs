@@ -1,4 +1,5 @@
-using AgentHarness.Core.Domain;
+using AgentHarness.Protocol;
+using AgentHarness.Domain;
 
 namespace AgentHarness.Adapters.Tools;
 

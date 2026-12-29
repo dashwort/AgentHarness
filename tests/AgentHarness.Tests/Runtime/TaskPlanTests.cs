@@ -1,5 +1,6 @@
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
+using AgentHarness.Protocol;
+using AgentHarness.Application;
+using AgentHarness.Domain;
 using System.Text.Json;
 using Xunit;
 
@@ -10,11 +11,11 @@ public class TaskPlanTests
     private static readonly Call Done = new("complete_step");
 
     [Fact]
-    public void LegacyStatusMustBeRecognized()
+    public void RejectObsoletePlanShape()
     {
         const string json = """{"steps":[{"description":"Edit","status":"completed"}]}""";
 
-        Assert.True(JsonSerializer.Deserialize<TaskPlan>(json, Wire.Json)!.Reviewing);
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<TaskPlan>(json, Wire.Json));
 
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<TaskPlan>(json.Replace("completed", "unknown"), Wire.Json));
     }
@@ -22,13 +23,13 @@ public class TaskPlanTests
     [Fact]
     public void DuplicateCompletionCannotAdvanceTheNextStep()
     {
-        var plan = TaskPlans.Apply(TaskPlans.Create(), 0, new("create_plan", """{"steps":["A","B"]}"""));
+        var plan = TaskPlans.Apply(new JsonModelProtocol(), TaskPlans.Create(), 0, new("create_plan", """{"steps":["A","B"]}"""));
 
-        var next = TaskPlans.Apply(plan, 0, Done);
+        var next = TaskPlans.Apply(new JsonModelProtocol(), plan, 0, Done);
 
-        Assert.Throws<ArgumentException>(() => TaskPlans.Apply(next, 0, Done));
+        Assert.Throws<ArgumentException>(() => TaskPlans.Apply(new JsonModelProtocol(), next, 0, Done));
 
-        Assert.True(TaskPlans.Apply(next, 1, Done).Reviewing);
+        Assert.True(TaskPlans.Apply(new JsonModelProtocol(), next, 1, Done).Reviewing);
     }
 
     [Fact]
@@ -38,13 +39,13 @@ public class TaskPlanTests
 
         var amend = new Call("amend_plan", """{"steps":["C","D"]}""");
 
-        var next = TaskPlans.Apply(plan, 1, amend);
+        var next = TaskPlans.Apply(new JsonModelProtocol(), plan, 1, amend);
 
         Assert.Equal(["A", "C", "D"], next.Items);
 
         Assert.Equal(1, next.Cursor);
 
-        Assert.Throws<ArgumentException>(() => TaskPlans.Apply(next, 1, amend));
+        Assert.Throws<ArgumentException>(() => TaskPlans.Apply(new JsonModelProtocol(), next, 1, amend));
     }
 
     [Fact]
@@ -57,24 +58,8 @@ public class TaskPlanTests
                 steps
             });
 
-            Assert.Throws<ArgumentException>(() => TaskPlans.Apply(TaskPlans.Create(), 0, new("create_plan", input)));
+            Assert.Throws<ArgumentException>(() => TaskPlans.Apply(new JsonModelProtocol(), TaskPlans.Create(), 0, new("create_plan", input)));
         }
-    }
-
-    [Fact]
-    public void LegacyChatKeepsCompletedAndBlockedItems()
-    {
-        const string json = """
-            {"Steps":[{"Description":"Check","Status":"Blocked"},{"Description":"Edit","Status":"Completed"}],"Note":"Denied"}
-            """;
-
-        var plan = JsonSerializer.Deserialize<TaskPlan>(json, Wire.Json)!;
-
-        Assert.Equal(["Edit", "Check"], plan.Items);
-
-        Assert.Equal(1, plan.Cursor);
-
-        Assert.Equal("Denied", plan.Blocker);
     }
 
     [Fact]
@@ -84,14 +69,14 @@ public class TaskPlanTests
 
         Call amend = new("amend_plan", """{"steps":["Test"]}""");
 
-        var next = TaskPlans.Apply(plan, 1, amend);
+        var next = TaskPlans.Apply(new JsonModelProtocol(), plan, 1, amend);
 
         var restored = JsonSerializer.Deserialize<TaskPlan>(Wire.Encode(next), Wire.Json)!;
 
         Assert.True(restored.Recovered);
 
-        var finished = TaskPlans.Apply(restored, 1, Done);
+        var finished = TaskPlans.Apply(new JsonModelProtocol(), restored, 1, Done);
 
-        Assert.Throws<ArgumentException>(() => TaskPlans.Apply(finished, 2, amend));
+        Assert.Throws<ArgumentException>(() => TaskPlans.Apply(new JsonModelProtocol(), finished, 2, amend));
     }
 }

@@ -53,8 +53,7 @@ public sealed class ArchitectureAnalyzer : DiagnosticAnalyzer
 
         string[] allowed = project switch
         {
-            "AgentHarness.Core" when type is InterfaceDeclarationSyntax => ["Ports/Inbound/", "Ports/Outbound/"],
-            "AgentHarness.Core" => ["Domain/", "Application/"],
+            "AgentHarness.Ports" when type is InterfaceDeclarationSyntax => ["Inbound/", "Outbound/"],
             "AgentHarness.Adapters" => ["Models/", "CodeExecution/", "Security/", "Tools/", "SessionStorage/", "SkillCatalog/"],
             _ => []
         };
@@ -87,7 +86,7 @@ public sealed class ArchitectureAnalyzer : DiagnosticAnalyzer
 
     private static void RegisterCoreChecks(CompilationStartAnalysisContext context)
     {
-        if (context.Compilation.AssemblyName == "AgentHarness.Core")
+        if (context.Compilation.AssemblyName is "AgentHarness.Domain" or "AgentHarness.Application" or "AgentHarness.Ports")
         {
             context.RegisterSyntaxNodeAction(CheckDependency, SyntaxKind.IdentifierName, SyntaxKind.GenericName);
 
@@ -100,6 +99,11 @@ public sealed class ArchitectureAnalyzer : DiagnosticAnalyzer
     {
         var baseType = (SimpleBaseTypeSyntax)context.Node;
 
+        if (baseType.Parent?.Parent is InterfaceDeclarationSyntax)
+        {
+            return;
+        }
+
         var contract = context.SemanticModel.GetTypeInfo(baseType.Type, context.CancellationToken).Type;
 
         if (contract?.TypeKind != TypeKind.Interface)
@@ -108,11 +112,18 @@ public sealed class ArchitectureAnalyzer : DiagnosticAnalyzer
 
         }
 
+        if (contract.ContainingNamespace.ToDisplayString() == "AgentHarness.Ports.Outbound")
+        {
+            context.ReportDiagnostic(Diagnostic.Create(OutboundPort, baseType.GetLocation(), contract.Name));
+
+            return;
+        }
+
         foreach (var declaration in contract.DeclaringSyntaxReferences)
         {
             string folder = ProjectFolder(context, declaration.SyntaxTree);
 
-            if (folder.StartsWith("Ports/Outbound/", StringComparison.Ordinal))
+            if (folder.StartsWith("Outbound/", StringComparison.Ordinal))
             {
                 context.ReportDiagnostic(Diagnostic.Create(OutboundPort, baseType.GetLocation(), contract.Name));
 

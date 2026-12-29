@@ -1,12 +1,20 @@
+using AgentHarness.Domain;
 using AgentHarness.Cli.Configuration;
 using AgentHarness.Cli.Hosting;
-using AgentHarness.Adapters.Security;
 using Xunit;
 
 namespace AgentHarness.Tests.Cli;
 
 public class AccessOptionTests
 {
+    [Fact]
+    public void RejectCombinedAccessLevels()
+    {
+        var (options, words) = Options.Parse(["run", "inspect", "--access", "ReadOnly,FullAccess"]);
+
+        Assert.Throws<ArgumentException>(() => new CliWorkspace(options, words).CreatePermissions());
+    }
+
     [Fact]
     public void ProjectRestrictionsAreApplied()
     {
@@ -30,30 +38,23 @@ public class AccessOptionTests
     }
 
     [Theory]
-    [InlineData("workspace", false)]
-    [InlineData("unattended", false)]
-    [InlineData("interactive", true)]
-    public void LegacyWorkspaceModesKeepCommandsDisabled(string mode, bool review)
+    [InlineData("--mode", "FullAccess")]
+    [InlineData("--execution", "Managed")]
+    [InlineData("--profile", "Workspace")]
+    [InlineData("--filesystem", "deny")]
+    public void RejectsObsoleteOptions(string name, string value)
     {
-        var (options, words) = Options.Parse(["run", "inspect", "--mode", mode, "--execution", "Managed"]);
-
-        var permissions = new CliWorkspace(options, words).CreatePermissions();
-
-        Assert.Equal(Profile.Project, permissions.Mode);
-
-        Assert.False(permissions.CommandsEnabled);
-
-        Assert.Equal(review, permissions.ReviewFiles);
+        Assert.Throws<ArgumentException>(() => Options.Parse(["run", "inspect", name, value]));
     }
 
     [Fact]
-    public void ExplicitAccessOverridesLegacyConfig()
+    public void ExplicitAccessOverridesConfiguration()
     {
         var file = Path.GetTempFileName();
 
         try
         {
-            File.WriteAllText(file, """{"permissions":{"mode":"ReadOnly","filesystem":"deny"}}""");
+            File.WriteAllText(file, """{"permissions":{"access":"ReadOnly","no-filesystem":true}}""");
 
             var (options, _) = Options.Parse(["run", "inspect", "--config", file, "--access", "Project"]);
 
@@ -65,13 +66,5 @@ public class AccessOptionTests
         {
             File.Delete(file);
         }
-    }
-
-    [Fact]
-    public void LegacyModeDoesNotGrantHostAccessByNameAlone()
-    {
-        var (options, _) = Options.Parse(["run", "inspect", "--mode", "FullAccess"]);
-
-        Assert.Equal("LegacyFullAccess", options["access"]);
     }
 }

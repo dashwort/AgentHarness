@@ -1,8 +1,8 @@
+using AgentHarness.Protocol;
 using System.Collections.Immutable;
 using AgentHarness.Adapters.Security;
-using AgentHarness.Core.Application;
-using AgentHarness.Core.Domain;
-using AgentHarness.Core.Ports.Inbound;
+using AgentHarness.Domain;
+using AgentHarness.Ports.Inbound;
 
 namespace AgentHarness.Adapters.SessionStorage;
 
@@ -76,7 +76,7 @@ public sealed class WorkspaceContext(string root, IContextManager inner) : IWork
             return exhausted;
         }
 
-        int reserve = ContextManager.Estimate(instructions) + 32;
+        int reserve = TextBudget.Estimate(instructions) + 32;
 
         var context = inner.Build(state, available, Math.Max(1, budget - reserve));
 
