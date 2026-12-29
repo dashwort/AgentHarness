@@ -281,7 +281,7 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
     {
         if (words[0] == "run" && words.Count >= 2)
         {
-            var request = new Request(id, string.Join(" ", words.Skip(1)), limits) { RequirePlan = true };
+            var request = new Request(id, string.Join(" ", words.Skip(1)), limits);
 
             var result = await runner.RunAsync(request, token);
 
