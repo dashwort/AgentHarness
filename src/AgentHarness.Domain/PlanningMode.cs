@@ -6,9 +6,12 @@ public enum PlanningMode
     /// <summary>Run without a checklist.</summary>
     None,
 
-    /// <summary>Permit a direct conversational response before any action.</summary>
+    /// <summary>Allow direct answers and inspections before planning changes.</summary>
     BeforeWork,
 
     /// <summary>Require a checklist even for a direct response.</summary>
-    Required
+    Required,
+
+    /// <summary>Allow direct operations until a checklist is created.</summary>
+    Optional
 }

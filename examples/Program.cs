@@ -13,7 +13,7 @@ await File.WriteAllTextAsync(Path.Combine(workspace, "sample.txt"), "Juniper914"
 await using var session = await factory.ComposeAsync(id, new SampleProvider(), default);
 var result = await session.Runner.RunAsync(new Request(id, "Read sample.txt", limits));
 
-if (result.Outcome != TaskOutcome.Unverified || result.Evidence.Length != 1 || result.Answer != "Juniper914")
+if (result.Outcome != TaskOutcome.Answered || result.Evidence.Length != 1 || result.Answer != "Juniper914")
 {
     throw new InvalidOperationException("The packaged runtime did not return the recorded file value.");
 }

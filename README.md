@@ -21,11 +21,11 @@ With DotNetStyle, AgentHarness, AgentHarness.Desktop and AgentHarness.Evaluation
 
 ## Checks and recovery
 
-Start a task with `--check "dotnet test"` to require a successful result for that exact command. A normal reply needs no checklist. Work without requested checks is labelled Unverified. The CLI exits unsuccessfully when a required check is missing or fails.
+Start a task with `--check "dotnet test"` to require a successful result for that exact command. A normal reply needs no checklist. Successful inspection alone counts as an answer. Changes and commands without requested checks are labelled Unverified. The CLI exits unsuccessfully when a required check is missing or fails.
 
 Verification requires matching project inputs before and after each check and at completion. A missing or failed check keeps the run open. Use `inspect ID` to see the saved plan and recovery choices. If the run can resume, use `resume ID` with the same workspace, model and permissions. Each attempt needs fresh checks.
 
-Runtime 0.5.0 reads only `agentharness-run-v4` sessions. Keep `checkpoint.json` and `history.jsonl` together in the private run folder. Use the matching older build for older data. The [recovery guide](docs/lightweight-task-plans.md) covers private run folders, project locks, verification scope and resolving uncertain commands.
+Runtime 0.6.0 reads only `agentharness-run-v4` sessions. Keep `checkpoint.json` and `history.jsonl` together in the private run folder. Use the matching older build for older data. The [recovery guide](docs/lightweight-task-plans.md) covers private run folders, project locks, verification scope and resolving uncertain commands.
 
 See [planning and evidence](docs/lightweight-task-plans.md), [architecture boundaries](docs/architecture-boundaries.md) and [embedding the runtime](examples/embedding.md).
 

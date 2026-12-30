@@ -119,7 +119,7 @@ public sealed class AttemptBudgetTests
 
             using var json = JsonDocument.Parse(Assert.Single(handler.Requests));
 
-            Assert.Equal(price > 0 ? 20 : 2048, json.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
+            Assert.Equal(price > 0 ? 20 : 4096, json.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
         }
     }
 

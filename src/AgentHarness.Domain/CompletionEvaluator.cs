@@ -42,11 +42,28 @@ public static class CompletionEvaluator
 
     private static TaskOutcome WithoutRequirements(State state)
     {
-        bool acted = state.Evidence.Any(item => item.Effect != ToolEffect.Control);
+        bool inspected = OnlySuccessfulInspections(state);
 
-        var outcome = acted ? TaskOutcome.Unverified : TaskOutcome.Answered;
+        var outcome = inspected ? TaskOutcome.Answered : TaskOutcome.Unverified;
 
         return outcome;
+    }
+
+    /// <summary>Whether the entire session contains only successful reads or internal controls.</summary>
+    public static bool OnlySuccessfulInspections(State state)
+    {
+        bool safe = state.Evidence.All(IsSuccessfulInspection);
+
+        return safe;
+    }
+
+    private static bool IsSuccessfulInspection(Evidence item)
+    {
+        bool read = item.Effect is ToolEffect.Inspect or ToolEffect.Control;
+
+        bool allowed = read && item.Result == ToolResultCode.Success;
+
+        return allowed;
     }
 
     /// <summary>Lists checks without fresh successful evidence.</summary>

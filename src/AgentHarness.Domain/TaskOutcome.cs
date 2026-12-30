@@ -3,7 +3,7 @@ namespace AgentHarness.Domain;
 /// <summary>Describes what the runtime can establish about the result.</summary>
 public enum TaskOutcome
 {
-    /// <summary>A conversation ended without external actions.</summary>
+    /// <summary>A reply with no work beyond successful inspections or internal controls.</summary>
     Answered,
     /// <summary>All required checks have fresh evidence.</summary>
     Verified,

@@ -92,7 +92,7 @@ internal sealed class ModelInteraction(SessionCheckpoint session, IModelProvider
 
         await events.Emit("model");
 
-        var stream = new ModelStream(protocol, request.TextTools || !model.Capabilities.Structured);
+        var stream = new ModelStream(protocol, request.TextTools || !model.Capabilities.Structured, request.MaxOutput);
 
         long start = Stopwatch.GetTimestamp();
 
@@ -150,7 +150,7 @@ internal sealed class ModelInteraction(SessionCheckpoint session, IModelProvider
     {
         int estimate = stream.OutputTokens();
 
-        if (interrupted)
+        if (interrupted || stream.Finish == ModelFinish.Length)
         {
             estimate = Math.Max(maximum, estimate);
         }
@@ -176,7 +176,9 @@ internal sealed class ModelInteraction(SessionCheckpoint session, IModelProvider
         {
             Metrics = session.Current.Metrics,
             ReportedInput = stream.Prompt,
-            ReportedOutput = stream.Generated
+            ReportedOutput = stream.Generated,
+            AdmittedOutput = stream.Maximum,
+            ModelFinish = stream.Finish
         });
     }
 
@@ -200,7 +202,7 @@ internal sealed class ModelInteraction(SessionCheckpoint session, IModelProvider
     {
         await foreach (var delta in model.StreamAsync(input, session.Token).WithCancellation(session.Token))
         {
-            stream.Append(delta, input.MaxOutput);
+            stream.Append(delta);
 
             if (!string.IsNullOrWhiteSpace(delta.ReasoningSummary))
             {

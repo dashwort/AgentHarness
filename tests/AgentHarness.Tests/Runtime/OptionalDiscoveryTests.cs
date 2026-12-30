@@ -10,6 +10,43 @@ namespace AgentHarness.Tests.Runtime;
 
 public class OptionalDiscoveryTests
 {
+    [Fact]
+    public async Task DiscoveryDoesNotHideEnabledChangesBehindPlanning()
+    {
+        var model = new ScenarioModel(new(Call: new("search_tools", """{"query":"write file"}""")), new("answer"));
+
+        var tools = new RunnerCounter
+        {
+            Tools = [new("save_notes", "change", Initial: true, Effect: ToolEffect.Write),
+                new("search_tools", "discover", Initial: true, Effect: ToolEffect.Inspect)
+                {
+                    Registration = new(Purpose: ToolPurpose.Discover)
+                }]
+        };
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(model, tools, new RunnerStore(), protocol, new ContextManager(protocol));
+
+        await runner.RunAsync(new("discover", "Save notes")
+        {
+            Planning = PlanningMode.BeforeWork
+        });
+
+        foreach (var input in model.Inputs)
+        {
+            var create = Assert.Single(input.Tools, tool => tool.Name == "create_plan");
+
+            Assert.Contains("save_notes", create.Description);
+
+            Assert.DoesNotContain(input.Tools, tool => tool.Name == "save_notes");
+
+            Assert.DoesNotContain("run_command", input.Messages[0].Text);
+        }
+
+        Assert.Contains("create_plan", model.Inputs[1].Messages[^1].Text);
+    }
+
     [Theory]
     [InlineData(PlanningMode.None)]
     [InlineData(PlanningMode.Required)]

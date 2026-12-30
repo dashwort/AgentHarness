@@ -12,5 +12,7 @@ public enum RuntimeReminder
     /// <summary>A plan is required before replying.</summary>
     CreatePlan,
     /// <summary>The active plan step must be completed.</summary>
-    CompleteStep
+    CompleteStep,
+    /// <summary>The active operation needs a successful result.</summary>
+    PerformStep
 }

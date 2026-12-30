@@ -22,7 +22,7 @@
   Additional budgets require a recovery decision. Use --add-turns N --add-actions N --add-tokens N --add-cost AMOUNT
   tools list | skills list | models list
 Providers: Studio default (initially Ollama). ollama, openai, anthropic, gemini, openrouter, groq, mistral, deepseek, xai, compatible. Use --model or the saved model.
-Limits: --turns --actions --tokens --seconds --context --window --output --tool-chars
+Limits: --turns --actions --tokens --seconds --context --window --output TOKENS (default 4096) --tool-chars
   --compact-at PERCENT --compact-to PERCENT --model-profile FILE --cost --input-price --output-price
 Access: ReadOnly (default), Project, FullAccess.
   Project asks before each host command. Redirected input or prompts hide run_command.

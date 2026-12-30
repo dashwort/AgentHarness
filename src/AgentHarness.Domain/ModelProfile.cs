@@ -1,7 +1,7 @@
 namespace AgentHarness.Domain;
 
 /// <summary>Model-specific context and tool budgets.</summary>
-public record ModelProfile(int Window = 32768, int Output = 2048, int ToolChars = 1800,
+public record ModelProfile(int Window = 32768, int Output = Limits.DefaultOutput, int ToolChars = 1800,
     int CompactAt = 85, int CompactTo = 65)
 {
     /// <summary>Applies the profile to session limits.</summary>

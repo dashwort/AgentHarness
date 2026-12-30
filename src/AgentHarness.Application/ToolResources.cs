@@ -15,6 +15,13 @@ internal static class ToolResources
 
         var resource = protocol.Get(call, field);
 
+        bool defaultsToRoot = tool.Registration.Purpose is ToolPurpose.List or ToolPurpose.Search;
+
+        if (resource == null && defaultsToRoot)
+        {
+            return ".";
+        }
+
         return resource;
     }
 
