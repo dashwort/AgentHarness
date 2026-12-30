@@ -22,6 +22,13 @@ public sealed class Policy : IPermissionPolicy
             throw new ArgumentException("Unknown permission profile.");
         }
 
+        bool restricted = !settings.Filesystem || !settings.CommandsEnabled || settings.ReviewFiles;
+
+        if (settings.Mode == Profile.FullAccess && restricted)
+        {
+            throw new ArgumentException("Full access requires unrestricted host access.", nameof(settings));
+        }
+
         _root = Path.GetFullPath(root);
 
         _protected = [.. Paths.InstallationRoots(), .. (protectedRoots ?? []).Select(Paths.CanonicalRoot)];
@@ -89,21 +96,32 @@ public sealed class Policy : IPermissionPolicy
     /// <summary>Checks permissions and requests file review when configured.</summary>
     public async ValueTask<bool> AllowAsync(Call call, CancellationToken token)
     {
+        var decision = await DecideAsync(call, token);
+
+        return decision.Allowed;
+    }
+
+    internal async ValueTask<(bool Allowed, bool Refused)> DecideAsync(Call call, CancellationToken token)
+    {
+        var denied = (false, false);
+
+        var allowed = (true, false);
+
         token.ThrowIfCancellationRequested();
 
         if (!Offers(call.Name))
         {
-            return false;
+            return denied;
         }
 
         if (Toolbox.AccessFor(call.Name) is not (ToolAccess.Read or ToolAccess.Write))
         {
-            return true;
+            return allowed;
         }
 
         if (!ValidFile(call))
         {
-            return false;
+            return denied;
         }
 
         bool writing = IsWrite(call.Name);
@@ -112,10 +130,12 @@ public sealed class Policy : IPermissionPolicy
         {
             var confirmed = await ConfirmAsync(call, token);
 
-            return confirmed;
+            var review = (confirmed, !confirmed);
+
+            return review;
         }
 
-        return true;
+        return allowed;
     }
 
     internal bool ValidFile(Call call)
@@ -154,7 +174,7 @@ public sealed class Policy : IPermissionPolicy
 
     private static bool IsWrite(string name)
     {
-        bool writing = name is BuiltinToolNames.WriteFile or BuiltinToolNames.EditFile;
+        bool writing = Toolbox.AccessFor(name) == ToolAccess.Write;
 
         return writing;
     }

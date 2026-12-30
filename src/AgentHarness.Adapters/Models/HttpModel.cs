@@ -48,6 +48,24 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
 
     public async IAsyncEnumerable<Delta> StreamAsync(ModelInput input, [EnumeratorCancellation] CancellationToken token)
     {
+        if (input.SingleAttempt)
+        {
+            await foreach (var delta in SingleRequest(input, token))
+            {
+                yield return delta;
+            }
+
+            yield break;
+        }
+
+        await foreach (var delta in StandaloneRequest(input, token))
+        {
+            yield return delta;
+        }
+    }
+
+    private async IAsyncEnumerable<Delta> StandaloneRequest(ModelInput input, [EnumeratorCancellation] CancellationToken token)
+    {
         bool textTools = false;
 
         int? totalInput = null;
@@ -66,7 +84,7 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
 
             await foreach (var delta in StreamResponse(input, textTools, token))
             {
-                answered |= !string.IsNullOrWhiteSpace(delta.Text) || delta.Call != null;
+                answered |= HasResult(delta);
 
                 prompt = delta.InputTokens ?? prompt;
 
@@ -107,6 +125,40 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
 
             break;
         }
+    }
+
+    private async IAsyncEnumerable<Delta> SingleRequest(ModelInput input, [EnumeratorCancellation] CancellationToken token)
+    {
+        bool answered = false;
+
+        int generated = 0;
+
+        await foreach (var delta in StreamResponse(input, input.TextTools, token))
+        {
+            answered |= HasResult(delta);
+
+            generated = delta.OutputTokens ?? generated;
+
+            yield return delta;
+        }
+
+        bool native = ollama && capabilities.Structured && !input.TextTools;
+
+        bool canFallback = !answered && input.Tools.Length > 0 && generated < input.MaxOutput;
+
+        if (native && canFallback)
+        {
+            yield return new Delta { Finish = ModelFinish.TextFallback };
+        }
+    }
+
+    private static bool HasResult(Delta delta)
+    {
+        bool stopped = delta.Finish is ModelFinish.Length or ModelFinish.Refusal or ModelFinish.Interrupted;
+
+        bool result = stopped || !string.IsNullOrWhiteSpace(delta.Text) || delta.Call != null;
+
+        return result;
     }
 
     private static int? AddCounts(int? first, int? second)
@@ -185,10 +237,40 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
 
         EnsureComplete(done);
 
-        foreach (var delta in FinishCalls(parts, name, arguments))
+        foreach (var delta in Completion(decoder, parts, name, arguments))
         {
             yield return delta;
         }
+    }
+
+    private IEnumerable<Delta> Completion(ChatResponse decoder, ToolCallParts parts, StringBuilder name, StringBuilder arguments)
+    {
+        if (decoder.Finish is ModelFinish.Length or ModelFinish.Refusal or ModelFinish.Interrupted)
+        {
+            yield return new Delta { Finish = decoder.Finish };
+
+            yield break;
+        }
+
+        bool requested = false;
+
+        foreach (var delta in FinishCalls(parts, name, arguments))
+        {
+            if (!ollama && decoder.Finish != ModelFinish.ToolCalls)
+            {
+                yield return new Delta { Finish = ModelFinish.Interrupted };
+
+                yield break;
+            }
+
+            requested = true;
+
+            yield return delta;
+        }
+
+        var finish = decoder.Finish ?? ModelFinish.Stop;
+
+        yield return new Delta { Finish = requested ? ModelFinish.ToolCalls : finish };
     }
 
     private async ValueTask<bool> ReportThinkingAsync(JsonElement root, CancellationToken token)

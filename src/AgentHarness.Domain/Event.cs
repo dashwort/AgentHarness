@@ -49,4 +49,10 @@ public record Event(string Session, string Kind, string Detail = "")
         get;
         init;
     } = DateTimeOffset.UtcNow;
+
+    /// <summary>Stable ID for correlating tool events with evidence.</summary>
+    public string? OperationId
+    {
+        get; init;
+    }
 }

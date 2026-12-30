@@ -7,6 +7,12 @@ public record State(Request Request, string Permissions, string Model, Immutable
     ImmutableArray<string> Discovered, Metrics Metrics, Call? Pending = null, Reason? Stop = null,
     string Answer = "", string? LastAction = null, int Repeated = 0, string Decisions = "", string Unresolved = "")
 {
+    /// <summary>Number of earlier observations excluded from verification after continuation.</summary>
+    public int EvidenceStart
+    {
+        get; init;
+    }
+
     /// <summary>Gets the cumulative denial count acknowledged by the operator.</summary>
     public int AcknowledgedDenials
     {
@@ -48,4 +54,69 @@ public record State(Request Request, string Permissions, string Model, Immutable
     {
         get; init;
     } = [];
+
+    /// <summary>Host ceilings in force at the last execution.</summary>
+    public Limits? HostLimits
+    {
+        get; init;
+    }
+
+    /// <summary>Operator choices valid for the current checkpoint.</summary>
+    public ImmutableArray<RecoveryAction> AllowedRecovery => SessionRecovery.Allowed(this);
+
+    /// <summary>Trusted guidance for the next model turn.</summary>
+    public RuntimeReminder Reminder
+    {
+        get; init;
+    }
+
+    /// <summary>Monotonic state revision used for recovery decisions.</summary>
+    public long Revision
+    {
+        get; init;
+    }
+
+    /// <summary>The operation recorded before dispatch.</summary>
+    public Operation? PendingOperation
+    {
+        get; init;
+    }
+
+    /// <summary>Last committed private task files.</summary>
+    public string? ExtensionSnapshot
+    {
+        get; init;
+    }
+
+    /// <summary>Diagnostic text for an operation with unknown effects.</summary>
+    public string PendingDetail
+    {
+        get; init;
+    } = "";
+
+    /// <summary>Totals before a physical attempt awaiting settlement.</summary>
+    public Metrics? ReservationBase
+    {
+        get; init;
+    }
+
+    /// <summary>Whether retrying incomplete work could repeat a change.</summary>
+    public bool RequiresWorkspaceReview => Pending != null || HasChangesToReview;
+
+    private bool HasChangesToReview => Incomplete && Evidence.Any(Changed);
+
+    private bool Incomplete => Stop != Reason.Completed || UnresolvedOutcome;
+
+    private bool UnresolvedOutcome => Outcome is TaskOutcome.Partial or TaskOutcome.Failed or TaskOutcome.Blocked;
+
+    private static bool Changed(Evidence item)
+    {
+        bool possible = item.Effect is ToolEffect.Write or ToolEffect.Command or ToolEffect.Unknown;
+
+        bool rejected = item.Result is ToolResultCode.Denied or ToolResultCode.InvalidArguments;
+
+        bool changed = possible && !rejected;
+
+        return changed;
+    }
 }

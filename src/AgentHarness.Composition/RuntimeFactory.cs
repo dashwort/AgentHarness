@@ -23,7 +23,12 @@ public sealed class RuntimeFactory
     {
         _options = options;
 
-        _skills = catalog ?? new Skills(options.SkillRoots);
+        _skills = new Skills([]);
+
+        if (options.Permissions.Filesystem)
+        {
+            _skills = catalog ?? new Skills(options.SkillRoots);
+        }
 
         _policy = new Policy(options.Workspace, options.Permissions, options.Confirm,
             options.SkillRoots.Concat(_skills.Roots), options.ExecutablePath);
@@ -45,7 +50,7 @@ public sealed class RuntimeFactory
     {
         var extensions = new SessionExtensions(Path.Combine(_options.Home, "runs", "catalog"));
 
-        var tools = await CreateTools(null, extensions, token);
+        var tools = await CreateTools(null, extensions, new ToolBudget(_options.Limits), token);
 
         return tools.Tools;
     }
@@ -62,34 +67,36 @@ public sealed class RuntimeFactory
 
         var extensions = new SessionExtensions(folder);
 
-        var tools = await CreateTools(folder, extensions, token);
+        var budget = new ToolBudget(_options.Limits with
+        {
+            Context = Math.Min(_options.Limits.Context, model.Capabilities.Window)
+        });
+
+        var tools = await CreateTools(folder, extensions, budget, token);
 
         IModelProtocol protocol = new JsonModelProtocol();
 
-        var context = new WorkspaceContext(_options.Workspace, new TaskContext(new ContextManager(protocol), extensions, tools));
+        IContextManager context = new ContextManager(protocol);
+
+        if (_options.Permissions.Filesystem)
+        {
+            context = new WorkspaceContext(_options.Workspace, new TaskContext(context, extensions, tools));
+        }
 
         var ports = _options.Decorate?.Invoke(tools, _policy) ?? tools;
 
         var services = new ServiceCollection();
-
-        services.AddSingleton(model);
-
-        services.AddSingleton(protocol);
-
-        services.AddSingleton(ports);
-
-        services.AddSingleton<ISessionStore>(sessions);
-
-        services.AddSingleton<IContextManager>(context);
 
         services.AddSingleton(_ => new SessionTrace(folder));
 
         services.AddSingleton<IExecutionObserver>(services =>
             new SessionObservers(services.GetRequiredService<SessionTrace>(), observer));
 
-        services.AddSingleton<ISessionResources>(extensions);
-
-        services.AddSingleton<IAgentRunner, AgentRunner>();
+        services.AddSingleton<IAgentRunner>(services => new AgentRunner(model, ports, sessions, protocol, context,
+            services.GetRequiredService<IExecutionObserver>(), extensions)
+        {
+            Budget = budget
+        });
 
         var provider = services.BuildServiceProvider(new ServiceProviderOptions
         {
@@ -97,12 +104,12 @@ public sealed class RuntimeFactory
             ValidateScopes = true
         });
 
-        var session = new RuntimeSession(provider.GetRequiredService<IAgentRunner>(), context, sessions, ports, provider);
+        var session = new RuntimeSession(provider.GetRequiredService<IAgentRunner>(), context, sessions, ports, provider, budget.Defaults);
 
         return session;
     }
 
-    private async Task<TaskTools> CreateTools(string? folder, SessionExtensions extensions, CancellationToken token)
+    private async Task<TaskTools> CreateTools(string? folder, SessionExtensions extensions, ToolBudget budget, CancellationToken token)
     {
         IReadOnlyList<HostTool> hosts = [];
 
@@ -111,7 +118,9 @@ public sealed class RuntimeFactory
             hosts = await new LocalMcp(_options.Workspace, _policy, program, []).DiscoverAsync(token);
         }
 
-        var tools = new Toolbox(_options.Workspace, _skills, _policy, hosts.Concat(_options.AdditionalTools), new OutputStore(folder, _options.Limits.ReadPageSize()),
+        var output = new OutputStore(folder) { Budget = budget };
+
+        var tools = new Toolbox(_options.Workspace, _skills, _policy, hosts.Concat(_options.AdditionalTools), output,
             _options.EnabledTools)
         {
             CommandSeconds = _options.CommandSeconds,

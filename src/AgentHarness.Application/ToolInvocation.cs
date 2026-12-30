@@ -19,16 +19,16 @@ internal sealed class ToolInvocation(SessionCheckpoint session, IToolExecutor ex
                 return invalid;
             }
 
-            var instructions = PrepareInstructions(call, visible);
+            var tool = visible.FirstOrDefault(candidate => candidate.Name == call.Name);
+
+            var instructions = PrepareInstructions(call, tool);
 
             if (instructions != null)
             {
                 return instructions;
             }
 
-            var tool = visible.FirstOrDefault(candidate => candidate.Name == call.Name);
-
-            var planResult = await plans.HandlePlanCall(call, tool);
+            var planResult = plans.HandlePlanCall(call, tool);
 
             if (planResult != null)
             {
@@ -39,9 +39,11 @@ internal sealed class ToolInvocation(SessionCheckpoint session, IToolExecutor ex
             {
                 string help = "Tool unavailable. Choose an available tool or report the restriction.";
 
-                if (visible.Any(t => t.Name == BuiltinToolNames.SearchTools))
+                var discovery = visible.FirstOrDefault(t => t.Registration.Purpose == ToolPurpose.Discover);
+
+                if (discovery != null)
                 {
-                    help = "Unknown tool. Use search_tools to check availability.";
+                    help = $"Unknown tool. Use {discovery.Name} to check availability.";
                 }
 
                 var unknown = Output.Invalid(help, denied: true);
@@ -55,7 +57,7 @@ internal sealed class ToolInvocation(SessionCheckpoint session, IToolExecutor ex
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            var failed = new Output(error.Message, true);
+            var failed = new Output(error.Message, OutputKind.Failure);
 
             return failed;
         }
@@ -71,26 +73,15 @@ internal sealed class ToolInvocation(SessionCheckpoint session, IToolExecutor ex
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            var unknown = new Output("The tool stopped without reporting its result.", Failed: true)
-            {
-                Uncertain = true
-            };
+            var unknown = Output.Unknown("The tool stopped without reporting its result.");
 
             return unknown;
         }
     }
 
-    private Output? PrepareInstructions(Call call, ImmutableArray<Tool> visible)
+    private Output? PrepareInstructions(Call call, Tool? tool)
     {
-        if (context is not IWorkspaceContext workspace || !visible.Any(t => t.Name == call.Name))
-        {
-            return null;
-        }
-
-        string[] files = [BuiltinToolNames.ReadFile, BuiltinToolNames.WriteFile, BuiltinToolNames.EditFile,
-            BuiltinToolNames.ListDirectory, BuiltinToolNames.SearchContent];
-
-        if (!files.Contains(call.Name))
+        if (context is not IWorkspaceContext workspace || tool?.Registration.Workspace != true)
         {
             return null;
         }
@@ -99,14 +90,11 @@ internal sealed class ToolInvocation(SessionCheckpoint session, IToolExecutor ex
 
         bool added = applicable.Any(file => file != "AGENTS.md" && !session.Current.InstructionFiles.Contains(file));
 
-        session.Current = session.Current with
-        {
-            InstructionFiles = applicable
-        };
+        session.Apply(new InstructionsSelected(applicable));
 
         if (added)
         {
-            var review = new Output("Workspace instructions changed. Review the applicable AGENTS.md in the next context, then retry.", true);
+            var review = new Output("Workspace instructions changed. Review the applicable AGENTS.md in the next context, then retry.", OutputKind.Failure);
 
             return review;
         }

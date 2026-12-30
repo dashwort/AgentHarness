@@ -11,6 +11,8 @@ public enum RecoveryAction
     Reconcile,
     /// <summary>Allow a fresh attempt at an interrupted inspection.</summary>
     Retry,
+    /// <summary>Restore the committed private task snapshot without resolving an action.</summary>
+    Repair,
     /// <summary>Close the session permanently.</summary>
     Abandon
 }

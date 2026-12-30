@@ -32,7 +32,7 @@ public sealed class TaskTools : IToolSet
         var privatePolicy = new Policy(extensions.Root, policy.Settings,
             (call, token) => policy.ConfirmAsync(call with { Name = TaskToolNames.Write }, token));
 
-        _private = new Toolbox(extensions.Root, new Skills([]), privatePolicy, output: new OutputStore(pageSize: workspace.PageSize));
+        _private = new Toolbox(extensions.Root, new Skills([]), privatePolicy, output: new OutputStore(pageSize: workspace.PageSize) { Budget = workspace.Budget });
 
         var definitions = _files.Where(pair => workspace.Includes(pair.Value) && workspace.Selected(pair.Key)).Select(pair =>
         {
@@ -42,7 +42,11 @@ public sealed class TaskTools : IToolSet
             {
                 Name = pair.Key,
                 Description = "Task extension: " + original.Description,
-                Initial = !workspace.Includes(BuiltinToolNames.SearchTools)
+                Initial = !workspace.Tools.Any(t => t.Registration.Purpose == ToolPurpose.Discover),
+                Registration = original.Registration with
+                {
+                    Workspace = false
+                }
             };
 
             return definition;
@@ -63,7 +67,9 @@ public sealed class TaskTools : IToolSet
     /// <summary>Executes a task call or delegates to the workspace.</summary>
     public async ValueTask<Output> ExecuteAsync(Call call, CancellationToken token)
     {
-        if (!Tools.Any(t => t.Name == call.Name))
+        var tool = Tools.FirstOrDefault(t => t.Name == call.Name);
+
+        if (tool == null)
         {
             var disabled = Output.Invalid("Tool is unavailable or disabled.", denied: true);
 
@@ -77,7 +83,7 @@ public sealed class TaskTools : IToolSet
                 Name = name
             }, token);
 
-            if (!output.Failed && name == BuiltinToolNames.WriteFile)
+            if (!output.Failed && tool.Effect == ToolEffect.Write)
             {
                 _extensions.Checkpoint();
             }
@@ -87,7 +93,7 @@ public sealed class TaskTools : IToolSet
 
         var result = await _base.ExecuteAsync(call, token);
 
-        if (!result.Failed && call.Name == BuiltinToolNames.SearchTools && IsTaskQuery(call))
+        if (!result.Failed && tool.Registration.Purpose == ToolPurpose.Discover && IsTaskQuery(call))
         {
             var lines = Tools.Where(t => IsTask(t.Name)).Select(t => t.Name + " " + t.Description + " " + t.Schema);
 

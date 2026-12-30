@@ -32,7 +32,7 @@ internal static class PlanTool
 
         if (plan.Items.Length == 0)
         {
-            ImmutableArray<Tool> initial = [Create, Block, .. tools.Where(t => t.Effect == ToolEffect.Inspect && t.Name != BuiltinToolNames.SearchTools)];
+            ImmutableArray<Tool> initial = [Create, Block, .. tools.Where(t => t.Effect == ToolEffect.Inspect)];
 
             return initial;
         }
@@ -40,6 +40,13 @@ internal static class PlanTool
         ImmutableArray<Tool> working = [.. tools, Complete, Amend, Block];
 
         return working;
+    }
+
+    internal static bool IsBlock(string name)
+    {
+        bool block = name == BuiltinToolNames.BlockPlan;
+
+        return block;
     }
 
     internal static bool IsPlan(string name)

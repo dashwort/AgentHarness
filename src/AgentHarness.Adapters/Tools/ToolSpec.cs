@@ -1,4 +1,5 @@
 using AgentHarness.Domain;
+using AgentHarness.Adapters.Security;
 using System.Text.Json;
 
 namespace AgentHarness.Adapters.Tools;
@@ -6,6 +7,32 @@ namespace AgentHarness.Adapters.Tools;
 internal record ToolSpec(string Name, string Description, string Fields, ToolAccess Access, bool Initial,
     Func<Toolbox, Call, CancellationToken, ValueTask<Output>> Invoke)
 {
+    internal ToolRegistration Bind(Policy policy)
+    {
+        var approval = Access switch
+        {
+            ToolAccess.Command when policy.Trusted => ToolApproval.Host,
+            ToolAccess.Command => ToolApproval.ReviewCommand,
+            ToolAccess.Write when policy.Settings.ReviewFiles => ToolApproval.ReviewFile,
+            _ => ToolApproval.Policy
+        };
+
+        var registration = Name switch
+        {
+            BuiltinToolNames.ReadFile => new ToolRegistration("path", true, true, ToolPurpose.Read, approval),
+            BuiltinToolNames.ListDirectory => new("path", false, true, ToolPurpose.List, approval),
+            BuiltinToolNames.SearchContent => new("path", false, true, ToolPurpose.Search, approval),
+            BuiltinToolNames.WriteFile => new("path", false, true, ToolPurpose.Create, approval),
+            BuiltinToolNames.EditFile => new("path", false, true, ToolPurpose.Edit, approval),
+            BuiltinToolNames.RunCommand => new("command", Purpose: ToolPurpose.Execute, Approval: approval),
+            BuiltinToolNames.SearchTools => new(Purpose: ToolPurpose.Discover, Approval: approval),
+            BuiltinToolNames.GetOutput => new("id", Purpose: ToolPurpose.ReadOutput, Approval: approval),
+            _ => new(Approval: approval)
+        };
+
+        return registration;
+    }
+
     internal bool Accepts(Call call)
     {
         using var document = JsonDocument.Parse(call.Arguments);

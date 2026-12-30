@@ -20,13 +20,20 @@ sealed class GroupedReadTools : IToolSet
 
     public string Summary => "test";
 
-    public IReadOnlyList<Tool> Tools => [new(BuiltinToolNames.ReadFile, "read", Initial: true), new(BuiltinToolNames.WriteFile, "write", Initial: true)];
+    public IReadOnlyList<Tool> Tools =>
+    [
+        new(BuiltinToolNames.ReadFile, "read", Initial: true, Effect: ToolEffect.Inspect)
+        {
+            Registration = new("path", IndependentRead: true)
+        },
+        new(BuiltinToolNames.WriteFile, "write", Initial: true, Effect: ToolEffect.Write)
+    ];
 
     public ValueTask<Output> ExecuteAsync(Call call, CancellationToken token)
     {
         if (call.Get("path") == DeniedPath)
         {
-            var denied = ValueTask.FromResult(new Output("Denied by permission policy.", true, Denied: true));
+            var denied = ValueTask.FromResult(new Output("Denied by permission policy.", OutputKind.Denied));
 
             return denied;
         }

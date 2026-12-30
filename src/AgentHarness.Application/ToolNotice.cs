@@ -1,13 +1,23 @@
-using AgentHarness.Ports.Outbound;
 using AgentHarness.Domain;
 
 namespace AgentHarness.Application;
 
 internal static class ToolNotice
 {
-    internal static string Describe(IModelProtocol protocol, Call call, Output? output)
+    internal static string Describe(State state, Call call, Output? output)
     {
-        string target = Target(protocol, call);
+        var evidence = state.Evidence.LastOrDefault();
+
+        var effect = state.PendingOperation?.Effect ?? evidence?.Effect;
+
+        var resource = evidence?.Resource;
+
+        if (state.PendingOperation != null)
+        {
+            resource = state.PendingOperation.Resource;
+        }
+
+        string target = Target(call, effect, resource);
 
         if (output == null)
         {
@@ -35,11 +45,12 @@ internal static class ToolNotice
             return failure;
         }
 
-        string label = call.Name switch
+        string label = "Finished " + target;
+
+        if (effect == ToolEffect.Write)
         {
-            BuiltinToolNames.WriteFile or BuiltinToolNames.EditFile => "Saved " + target,
-            _ => "Finished " + target
-        };
+            label = "Saved " + target;
+        }
 
         return label;
     }
@@ -49,32 +60,21 @@ internal static class ToolNotice
         return "permission denied or tool unavailable";
     }
 
-    private static string Target(IModelProtocol protocol, Call call)
+    private static string Target(Call call, ToolEffect? effect, string? resource)
     {
-        if (!protocol.Valid(call))
+        if (effect == ToolEffect.Command || resource == null || !SafePath(resource))
         {
             return call.Name;
         }
 
-        string? path = protocol.Get(call, "path");
-
-        if (call.Name == BuiltinToolNames.RunCommand)
+        if (effect == ToolEffect.Write)
         {
-            return call.Name;
+            return resource;
         }
 
-        if (path != null && SafePath(path))
-        {
-            string target = call.Name switch
-            {
-                BuiltinToolNames.WriteFile or BuiltinToolNames.EditFile => path,
-                _ => call.Name + " " + path
-            };
+        var target = call.Name + " " + resource;
 
-            return target;
-        }
-
-        return call.Name;
+        return target;
     }
 
     private static bool SafePath(string path)

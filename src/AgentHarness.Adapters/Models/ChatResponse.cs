@@ -7,6 +7,33 @@ namespace AgentHarness.Adapters.Models;
 
 internal sealed class ChatResponse(Capabilities capabilities, bool ollama)
 {
+    internal ModelFinish? Finish
+    {
+        get; private set;
+    }
+
+    private void ReadFinish(JsonElement source, string property)
+    {
+        if (!source.TryGetProperty(property, out var field) || field.ValueKind != JsonValueKind.String)
+        {
+            return;
+        }
+
+        if (Finish is ModelFinish.Length or ModelFinish.Refusal or ModelFinish.Interrupted)
+        {
+            return;
+        }
+
+        Finish = field.GetString() switch
+        {
+            "stop" => ModelFinish.Stop,
+            "tool_calls" or "function_call" => ModelFinish.ToolCalls,
+            "length" => ModelFinish.Length,
+            "content_filter" or "refusal" => ModelFinish.Refusal,
+            _ => ModelFinish.Interrupted
+        };
+    }
+
     internal string NormalizeLine(string line)
     {
         if (!capabilities.Streaming && IsIgnoredLine(line))
@@ -51,6 +78,8 @@ internal sealed class ChatResponse(Capabilities capabilities, bool ollama)
 
         if (ollama)
         {
+            ReadFinish(root, "done_reason");
+
             root.TryGetProperty("message", out message);
 
             yield return new(InputTokens: Count(root, "prompt_eval_count"), OutputTokens: Count(root, "eval_count"));
@@ -64,6 +93,8 @@ internal sealed class ChatResponse(Capabilities capabilities, bool ollama)
 
             if (root.GetProperty("choices").GetArrayLength() > 0)
             {
+                ReadFinish(root.GetProperty("choices")[0], "finish_reason");
+
                 var property = capabilities.Streaming ? "delta" : "message";
 
                 message = root.GetProperty("choices")[0].GetProperty(property);
@@ -81,6 +112,11 @@ internal sealed class ChatResponse(Capabilities capabilities, bool ollama)
         if (message.ValueKind != JsonValueKind.Object)
         {
             yield break;
+        }
+
+        if (message.TryGetProperty("refusal", out var refusal) && refusal.ValueKind == JsonValueKind.String)
+        {
+            Finish = ModelFinish.Refusal;
         }
 
         if (message.TryGetProperty("content", out var content))

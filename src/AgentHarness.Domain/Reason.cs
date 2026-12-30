@@ -32,5 +32,11 @@ public enum Reason
     /// <summary>A required action was denied.</summary>
     ActionDenied,
     /// <summary>The operator permanently closed this run.</summary>
-    Abandoned
+    Abandoned,
+    /// <summary>The model stopped mid-response at its output limit.</summary>
+    OutputLimit,
+    /// <summary>The provider refused the request.</summary>
+    ModelRefusal,
+    /// <summary>The provider reported an incomplete answer.</summary>
+    ModelInterrupted
 }

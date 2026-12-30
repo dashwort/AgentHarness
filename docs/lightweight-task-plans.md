@@ -19,3 +19,17 @@ Verified requires successful evidence for every declared check with exit code ze
 ## Resuming
 
 Resume uses the original session ID, workspace, model and tool configuration. A pending call prevents automatic replay. Inspect the workspace and use a recovery decision under the session lease. Retry is restricted to inspections. Reconcile records an operator explanation and consumes an action. It cannot create a successful check. Unblock clears a resolved blocker. Abandon closes the session. Extend raises an exhausted budget.
+
+Run `inspect ID --state DIR` to read the current revision, operation and allowed decisions offline. For example, after checking the workspace, use the values from inspection in one of these commands. Supply your original model, permissions, workspace and state folder on resume.
+
+```text
+resume demo --revision 8 --decision budget-1 --add-turns 5
+resume demo --revision 17 --operation OPERATION_ID --decision review-1 --recover Reconcile --explanation "Checked the resulting file"
+resume demo --revision 21 --decision allow-1 --recover Unblock --explanation "Ready to review again"
+```
+
+Reuse a decision ID only to resubmit the exact same decision. Duplicate requests return the current checkpoint. A stale revision, a changed operation or a different decision with a used ID fails. Unblocking never approves a command or file change. Resuming starts a fresh verification scope. Run every declared check again. Incomplete, failed and blocked work returns a nonzero CLI exit code.
+
+A task checkpoint refers to an immutable snapshot of its private files. If the working copy is damaged, inspect the checkpoint and use `--recover Repair --explanation "Restore committed task files"` with the decision arguments. This restores the validated snapshot and stops without resolving a pending operation. A broken snapshot prevents repair. Inspect before abandoning a session.
+
+Version 0.3.0 writes `agentharness-run-v2`. Known `agentharness-run` checkpoints are read-only. Use `migrate OLD_ID --to NEW_ID` only for closed direct answers with no actions, checks, plans or recoveries. This creates a separate terminal record and leaves the original untouched. Keep older packages with their original data for rollback.

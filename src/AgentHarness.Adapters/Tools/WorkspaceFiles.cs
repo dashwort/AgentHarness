@@ -33,7 +33,10 @@ internal sealed class WorkspaceFiles(string root, bool canEdit)
 
         if (invalid)
         {
-            var stale = new Output("Old text must match exactly once. Use read_file to read the file again.", true);
+            var stale = new Output("Old text must match exactly once. Use read_file to read the file again.", OutputKind.Failure)
+            {
+                StaleEdit = true
+            };
 
             return stale;
         }
@@ -54,7 +57,7 @@ internal sealed class WorkspaceFiles(string root, bool canEdit)
             message = "File already exists. Editing is unavailable.";
         }
 
-        var collision = new Output(message, true);
+        var collision = new Output(message, OutputKind.Failure);
 
         return collision;
     }
@@ -73,7 +76,7 @@ internal sealed class WorkspaceFiles(string root, bool canEdit)
 
             if (prior != null && prior != await File.ReadAllTextAsync(path, token))
             {
-                var changed = new Output("File changed. Use read_file to read the file again.", true);
+                var changed = new Output("File changed. Use read_file to read the file again.", OutputKind.Failure);
 
                 return changed;
             }
@@ -103,15 +106,17 @@ internal sealed class WorkspaceFiles(string root, bool canEdit)
         return collision;
     }
 
-    internal async Task<string> Search(string directory, string query, CancellationToken token)
+    internal async Task<Output> Search(string directory, string query, CancellationToken token)
     {
         var text = new StringBuilder();
 
+        var matches = new List<SearchMatch>();
+
         if (File.Exists(directory))
         {
-            await SearchFile(text, directory, query, token);
+            await SearchFile(text, matches, directory, query, token);
 
-            string fileResult = text.ToString();
+            var fileResult = SearchOutput(text, matches);
 
             return fileResult;
         }
@@ -136,23 +141,33 @@ internal sealed class WorkspaceFiles(string root, bool canEdit)
                     continue;
                 }
 
-                await SearchFile(text, child, query, token);
+                await SearchFile(text, matches, child, query, token);
 
                 if (text.Length > 64000)
                 {
-                    var partial = text.ToString();
+                    var partial = SearchOutput(text, matches);
 
                     return partial;
                 }
             }
         }
 
-        var searchResult = text.ToString();
+        var searchResult = SearchOutput(text, matches);
 
         return searchResult;
     }
 
-    private async Task SearchFile(StringBuilder text, string child, string query, CancellationToken token)
+    private static Output SearchOutput(StringBuilder text, List<SearchMatch> matches)
+    {
+        var output = new Output(text.ToString())
+        {
+            Matches = [.. matches]
+        };
+
+        return output;
+    }
+
+    private async Task SearchFile(StringBuilder text, List<SearchMatch> matches, string child, string query, CancellationToken token)
     {
         int number = 0;
 
@@ -162,7 +177,13 @@ internal sealed class WorkspaceFiles(string root, bool canEdit)
 
             if (line.Contains(query, StringComparison.OrdinalIgnoreCase))
             {
-                text.AppendLine($"{Path.GetRelativePath(root, child)}:{number}:{line}");
+                var path = Path.GetRelativePath(root, child);
+
+                var hit = TextBudget.Clip(line, 64000);
+
+                text.AppendLine($"{path}:{number}:{hit}");
+
+                matches.Add(new(path, number, hit));
             }
 
             if (text.Length > 64000)

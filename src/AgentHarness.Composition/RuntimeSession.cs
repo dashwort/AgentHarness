@@ -1,3 +1,4 @@
+using AgentHarness.Application;
 using AgentHarness.Domain;
 using AgentHarness.Ports.Inbound;
 using AgentHarness.Ports.Outbound;
@@ -11,8 +12,9 @@ public sealed class RuntimeSession : IAsyncDisposable
     private readonly IContextManager _context;
     private readonly ISessionStore _store;
     private readonly IToolSet _tools;
+    private readonly Limits _limits;
 
-    internal RuntimeSession(IAgentRunner runner, IContextManager context, ISessionStore store, IToolSet tools, IAsyncDisposable lifetime)
+    internal RuntimeSession(IAgentRunner runner, IContextManager context, ISessionStore store, IToolSet tools, IAsyncDisposable lifetime, Limits limits)
     {
         _lifetime = lifetime;
 
@@ -23,6 +25,8 @@ public sealed class RuntimeSession : IAsyncDisposable
         _store = store;
 
         _tools = tools;
+
+        _limits = limits;
     }
 
     /// <summary>Gets the session use cases.</summary>
@@ -48,11 +52,16 @@ public sealed class RuntimeSession : IAsyncDisposable
     /// <summary>Estimates the initial context size for this configuration.</summary>
     public int InitialTokens(Request request, string model)
     {
-        var state = new State(request, _tools.Summary, model, [], [], new());
+        var limits = _limits.Tighten(request.Limits);
 
-        var tools = _tools.Tools.Where(tool => tool.Initial);
+        var state = SessionTransitions.Start(request with
+        {
+            Limits = limits
+        }, _tools.Summary, model, null, _limits);
 
-        var context = _context.Build(state, [.. tools], request.Limits?.Context ?? new Limits().Context);
+        var tools = SessionTools.Visible(state, _tools);
+
+        var context = _context.Build(state, tools, limits.Context);
 
         return context.Tokens;
     }

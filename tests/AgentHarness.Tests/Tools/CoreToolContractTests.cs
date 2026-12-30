@@ -35,13 +35,13 @@ public class CoreToolContractTests : IDisposable
     [InlineData(Profile.ReadOnly)]
     [InlineData(Profile.Project)]
     [InlineData(Profile.FullAccess)]
-    public void InitialSurfaceContainsOnlyCoreTools(Profile mode)
+    public void InitialSurfaceContainsOnlyCoreToolsAndDiscovery(Profile mode)
     {
         var box = Create(mode);
 
         var expected = mode == Profile.ReadOnly ? Reads : Project;
 
-        Assert.Equal(expected, box.Tools.Where(t => t.Initial).Select(t => t.Name));
+        Assert.Equal([.. expected, BuiltinToolNames.SearchTools], box.Tools.Where(t => t.Initial).Select(t => t.Name));
     }
 
     [Fact]
@@ -153,7 +153,11 @@ public class CoreToolContractTests : IDisposable
         var policy = new Policy(_root, new(Profile.Project), (_, _) => ValueTask.FromResult(true));
 
         var box = new Toolbox(_root, new Skills([]), policy, output: new OutputStore(pageSize: 100),
-            runHost: (_, _) => ValueTask.FromResult(new Output("", ExitCode: 7, Stdout: new string('x', 5000), Stderr: "error")));
+            runHost: (_, _) => ValueTask.FromResult(new Output("", OutputKind.Failure, ExitCode: 7)
+            {
+                Stdout = new string('x', 5000),
+                Stderr = "error"
+            }));
 
         var result = await box.ExecuteAsync(new("run_command", """{"command":"test"}"""), default);
 

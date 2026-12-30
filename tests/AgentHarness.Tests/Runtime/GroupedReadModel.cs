@@ -35,7 +35,10 @@ sealed class GroupedReadModel(params Call[] calls) : IModelProvider
 
             foreach (var call in batch)
             {
-                yield return new(Call: call);
+                yield return new(Call: call with
+                {
+                    ProviderCallId = Guid.NewGuid().ToString("N")
+                });
             }
 
             yield break;

@@ -17,10 +17,11 @@ internal static class ResponsesEvent
         Delta? delta = type switch
         {
             "response.output_text.delta" => new(Text: String(root, "delta")),
-            "response.refusal.delta" => new(Text: String(root, "delta")),
+            "response.refusal.delta" => new(Text: String(root, "delta")) { Finish = ModelFinish.Refusal },
             "response.reasoning_summary_text.delta" => new(ReasoningSummary: String(root, "delta")),
             "response.output_item.done" => CallDelta(root),
-            "response.completed" => Usage(root),
+            "response.completed" => Usage(root) with { Finish = ModelFinish.Stop },
+            "response.incomplete" => Usage(root) with { Finish = Incomplete(root) },
             _ => null
         };
 
@@ -46,13 +47,34 @@ internal static class ResponsesEvent
         return delta;
     }
 
-    private static Delta? Usage(JsonElement root)
+    private static ModelFinish Incomplete(JsonElement root)
+    {
+        var response = root.GetProperty("response");
+
+        if (!response.TryGetProperty("incomplete_details", out var details) || details.ValueKind != JsonValueKind.Object)
+        {
+            return ModelFinish.Interrupted;
+        }
+
+        var finish = String(details, "reason") switch
+        {
+            "max_output_tokens" => ModelFinish.Length,
+            "content_filter" => ModelFinish.Refusal,
+            _ => ModelFinish.Interrupted
+        };
+
+        return finish;
+    }
+
+    private static Delta Usage(JsonElement root)
     {
         var response = root.GetProperty("response");
 
         if (!response.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object)
         {
-            return null;
+            var empty = new Delta();
+
+            return empty;
         }
 
         var delta = new Delta(InputTokens: Count(usage, "input_tokens"), OutputTokens: Count(usage, "output_tokens"));

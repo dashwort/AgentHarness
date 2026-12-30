@@ -18,9 +18,41 @@ internal sealed class AnthropicBlock
             "content_block_delta" => Append(item.GetProperty("delta")),
             "content_block_stop" => Finish(),
             "message_start" => new(InputTokens: item.GetProperty("message").GetProperty("usage").GetProperty("input_tokens").GetInt32()),
-            "message_delta" => new(OutputTokens: item.GetProperty("usage").GetProperty("output_tokens").GetInt32()),
+            "message_delta" => Completion(item),
             "error" => throw new InvalidDataException("Anthropic reported a streaming error."),
             _ => null
+        };
+
+        return result;
+    }
+
+    private static Delta Completion(JsonElement item)
+    {
+        string? reason = null;
+
+        if (item.TryGetProperty("delta", out var delta) && delta.TryGetProperty("stop_reason", out var stop))
+        {
+            reason = stop.GetString();
+        }
+
+        int? generated = null;
+
+        if (item.TryGetProperty("usage", out var usage) && usage.TryGetProperty("output_tokens", out var output))
+        {
+            generated = output.GetInt32();
+        }
+
+        var result = new Delta(OutputTokens: generated)
+        {
+            Finish = reason switch
+            {
+                "max_tokens" or "model_context_window_exceeded" => ModelFinish.Length,
+                "refusal" => ModelFinish.Refusal,
+                "end_turn" or "stop_sequence" => ModelFinish.Stop,
+                "tool_use" => ModelFinish.ToolCalls,
+                null => null,
+                _ => ModelFinish.Interrupted
+            }
         };
 
         return result;

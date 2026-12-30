@@ -15,10 +15,7 @@ internal sealed class ToolExecution(OutputStore store)
         }
         catch (Exception error) when (error is not OperationCanceledException && CanChangeResources(entry))
         {
-            var unknown = new Output("Tool outcome unknown. Inspect the workspace before continuing.", Failed: true)
-            {
-                Uncertain = true
-            };
+            var unknown = Output.Unknown("Tool outcome unknown. Inspect the workspace before continuing.");
 
             return unknown;
         }
@@ -37,7 +34,7 @@ internal sealed class ToolExecution(OutputStore store)
     {
         var output = await entry.Handler(call, token);
 
-        if (call.Name is BuiltinToolNames.ReadFile or BuiltinToolNames.GetOutput or BuiltinToolNames.SearchTools)
+        if (entry.Definition.Registration.Purpose is ToolPurpose.Read or ToolPurpose.ReadOutput or ToolPurpose.Discover)
         {
             return output;
         }

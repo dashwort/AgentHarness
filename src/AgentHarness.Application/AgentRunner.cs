@@ -12,6 +12,12 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
     ISessionResources? extensions = null)
     : IAgentRunner
 {
+    /// <summary>Gets the optional host limits and session tool budget.</summary>
+    public IRunBudget? Budget
+    {
+        get; init;
+    }
+
     /// <summary>Starts a new session.</summary>
     public async Task<State> RunAsync(Request request, CancellationToken token = default)
     {
@@ -29,17 +35,17 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
             throw new InvalidOperationException("Session already exists. Use resume.");
         }
 
-        extensions?.Open(false);
-
-        var state = new State(request, Configuration(), model.Identity, [], [], new());
-
-        if (request.Planning != PlanningMode.None)
+        if (Budget != null)
         {
-            state = state with
+            request = request with
             {
-                Plan = TaskPlans.Create()
+                Limits = Budget.Defaults.Tighten(request.Limits)
             };
         }
+
+        extensions?.Open(false);
+
+        var state = SessionTransitions.Start(request, Configuration(), model.Identity, extensions?.Snapshot, Budget?.Defaults);
 
         var result = await Loop(state, token);
 
@@ -70,11 +76,24 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
             throw new InvalidOperationException("Restore the original model, workspace and permissions before recovery.");
         }
 
-        var tool = registry.Tools.SingleOrDefault(candidate => candidate.Name == state.Pending?.Name);
+        if (SessionRecovery.WasApplied(state, decision))
+        {
+            return state;
+        }
 
-        var restored = SessionRecovery.Apply(state, decision, tool?.Effect ?? ToolEffect.Unknown, DateTimeOffset.UtcNow);
+        var restored = SessionTransitions.Apply(state, new RecoveryRequested(decision, DateTimeOffset.UtcNow));
+
+        if (decision.Action != RecoveryAction.Abandon)
+        {
+            extensions?.Restore(state.ExtensionSnapshot, decision.Action == RecoveryAction.Repair);
+        }
 
         await store.SaveAsync(restored, token);
+
+        if (decision.Action == RecoveryAction.Repair)
+        {
+            return restored;
+        }
 
         var result = await Continue(restored, token);
 
@@ -83,72 +102,25 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
 
     private async Task<State> Continue(State state, CancellationToken token)
     {
-        if (state.Pending != null)
+        var stopped = SessionTransitions.Stopped(state, ConfigurationChanged(state));
+
+        if (stopped != null)
         {
-            var ambiguous = state with
+            if (stopped.Stop is Reason.Completed or Reason.Abandoned)
             {
-                Stop = Reason.AmbiguousAction,
-                Outcome = TaskOutcome.Blocked
-            };
+                extensions?.Discard();
+            }
 
-            return ambiguous;
+            return stopped;
         }
 
-        if (state.Stop != Reason.Abandoned && HasBlocker(state))
-        {
-            var blocked = state with
-            {
-                Stop = Reason.PlanBlocked,
-                Outcome = TaskOutcome.Blocked
-            };
+        extensions?.Restore(state.ExtensionSnapshot, false);
 
-            return blocked;
-        }
+        var active = SessionTransitions.Apply(state, new RunContinued(Budget?.Defaults));
 
-        if (state.Stop is Reason.Completed or Reason.Abandoned or Reason.ActionDenied)
-        {
-            var terminal = FinishStopped(state);
-
-            return terminal;
-        }
-
-        if (ConfigurationChanged(state))
-        {
-            var changed = state with
-            {
-                Stop = Reason.ConfigurationChanged,
-                Outcome = TaskOutcome.Blocked
-            };
-
-            return changed;
-        }
-
-        extensions?.Open(true);
-
-        var result = await Loop(state with
-        {
-            Outcome = null,
-            Stop = null
-        }, token);
+        var result = await Loop(active, token);
 
         return result;
-    }
-
-    private static bool HasBlocker(State state)
-    {
-        bool blocked = state.Plan?.Blocker != null || state.Stop == Reason.PlanBlocked;
-
-        return blocked;
-    }
-
-    private State FinishStopped(State state)
-    {
-        if (state.Stop != Reason.ActionDenied)
-        {
-            extensions?.Discard();
-        }
-
-        return state;
     }
 
     private bool ConfigurationChanged(State state)
@@ -161,7 +133,7 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
     private string Configuration()
     {
         var definitions = registry.Tools.OrderBy(t => t.Name, StringComparer.Ordinal)
-            .Select(t => new { t.Name, t.Schema, t.Initial, t.Effect });
+            .Select(t => new { t.Name, t.Schema, t.Initial, t.Effect, t.Registration });
 
         var bytes = Encoding.UTF8.GetBytes(protocol.Encode(definitions));
 
@@ -174,9 +146,11 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
 
     private async Task<State> Loop(State state, CancellationToken caller)
     {
-        var session = new SessionCheckpoint(state, store);
+        Budget?.Bind(state.Request.Limits ?? new());
 
-        var events = new SessionEvents(session, observer, protocol);
+        var session = new SessionCheckpoint(state, store, extensions);
+
+        var events = new SessionEvents(session, observer);
 
         var plans = new PlanCoordinator(session, events, protocol);
 
@@ -184,7 +158,7 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
 
         var history = new ToolHistory(session, registry, protocol);
 
-        var actions = new ActionDispatcher(session, events, plans, invocation, history, new LoopDetector(session, protocol), protocol);
+        var actions = new ActionDispatcher(session, events, plans, invocation, history, new LoopDetector(session, protocol, registry), protocol);
 
         var interaction = new ModelInteraction(session, model, events, protocol);
 

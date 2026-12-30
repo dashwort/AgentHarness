@@ -18,9 +18,8 @@ internal sealed class OptionalDiscoveryModel : IModelProvider
 
         var call = Inputs.Count switch
         {
-            1 => new Call("read_file", """{"path":"a.txt"}"""),
-            2 => new Call("search_tools", """{"query":"search_skills"}"""),
-            3 => new Call("search_skills", """{"query":"example"}"""),
+            1 => new Call("search_tools", """{"query":"search_skills"}"""),
+            2 => new Call("search_skills", """{"query":"example"}"""),
             _ => null
         };
 

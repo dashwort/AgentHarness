@@ -75,7 +75,11 @@ public class ModelTests
         Assert.DoesNotContain(fallback.RootElement.GetProperty("messages").EnumerateArray(),
             message => message.GetProperty("role").GetString() == "tool" || message.TryGetProperty("tool_calls", out _));
 
-        Assert.Contains("write_file", fallback.RootElement.GetProperty("messages")[0].GetProperty("content").GetString());
+        var catalog = fallback.RootElement.GetProperty("messages")[1];
+
+        Assert.Equal("user", catalog.GetProperty("role").GetString());
+
+        Assert.Contains("write_file", catalog.GetProperty("content").GetString());
 
         Assert.Contains(deltas, delta => Wire.ParseCall(delta.Text)?.Name == BuiltinToolNames.WriteFile);
 

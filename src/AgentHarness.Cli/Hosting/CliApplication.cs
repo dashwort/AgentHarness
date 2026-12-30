@@ -29,6 +29,13 @@ internal sealed class CliApplication(Dictionary<string, string> initialOptions, 
 
         var home = Path.GetFullPath(Get("state", Path.Combine(user, ".agentharness")));
 
+        if (words[0] is "inspect" or "migrate")
+        {
+            await Inspect(home, token);
+
+            return 0;
+        }
+
         if (words[0] is "run" or "resume")
         {
             WorkspacePaths.RequireSeparate(root, home);
@@ -64,6 +71,24 @@ internal sealed class CliApplication(Dictionary<string, string> initialOptions, 
         int workspaceCode = await new CliWorkspace(options, words).RunWorkspace(root, home, skills, model, limits, token);
 
         return workspaceCode;
+    }
+
+    private async Task Inspect(string home, CancellationToken token)
+    {
+        var archive = new SessionArchive(home);
+
+        SessionInspection summary;
+
+        if (words[0] == "inspect")
+        {
+            summary = await archive.InspectAsync(words[1], token);
+        }
+        else
+        {
+            summary = await archive.CopyAsync(words[1], options["to"], token);
+        }
+
+        Print(summary);
     }
 
     ModelProfile CreateProfile()

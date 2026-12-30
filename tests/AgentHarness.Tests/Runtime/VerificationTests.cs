@@ -11,7 +11,10 @@ public sealed class VerificationTests
     };
 
     private static readonly Evidence Success = new(1, "host", ToolEffect.Command, "dotnet test",
-        ToolResultCode.Success, 0, null, DateTimeOffset.UnixEpoch);
+        ToolResultCode.Success, 0, null, DateTimeOffset.UnixEpoch)
+    {
+        Capability = nameof(ToolPurpose.Execute)
+    };
 
     [Theory]
     [InlineData(ToolEffect.Write, TaskOutcome.Partial)]
@@ -39,12 +42,13 @@ public sealed class VerificationTests
     {
         var state = new State(Request, "", "", [], [], new(Actions: 1), new("write_file"))
         {
-            Evidence = [Success]
+            Evidence = [Success],
+            PendingOperation = new("write", ToolEffect.Write, null, null, "Write")
         };
 
-        var decision = new RecoveryDecision(RecoveryAction.Reconcile, "I inspected the file.");
+        var decision = new RecoveryDecision(RecoveryAction.Reconcile, "I inspected the file.").For(state, "one");
 
-        var recovered = SessionRecovery.Apply(state, decision, ToolEffect.Write, DateTimeOffset.UnixEpoch);
+        var recovered = SessionTransitions.Apply(state, new RecoveryRequested(decision, DateTimeOffset.UnixEpoch));
 
         Assert.Equal(TaskOutcome.Partial, CompletionEvaluator.Evaluate(recovered, Reason.Completed));
 
@@ -58,9 +62,9 @@ public sealed class VerificationTests
     {
         var state = new State(Request, "", "", [], [], new(Denials: 1), Stop: Reason.ActionDenied);
 
-        var decision = new RecoveryDecision(RecoveryAction.Unblock, "Ready to review again.");
+        var decision = new RecoveryDecision(RecoveryAction.Unblock, "Ready to review again.").For(state, "two");
 
-        var resumed = SessionRecovery.Apply(state, decision, ToolEffect.Unknown, DateTimeOffset.UnixEpoch);
+        var resumed = SessionTransitions.Apply(state, new RecoveryRequested(decision, DateTimeOffset.UnixEpoch));
 
         var completed = resumed with
         {

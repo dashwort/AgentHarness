@@ -42,7 +42,7 @@ public class ToolAccessTests : IDisposable
     }
 
     [Fact]
-    public async Task ReadOnlyHasThreeInitialToolsAndNoHiddenExecutionOrWrites()
+    public async Task ReadOnlyOffersReadsAndDiscoveryWithNoHiddenExecutionOrWrites()
     {
         var policy = new Policy(_root, new(Profile.ReadOnly), Confirm);
 
@@ -52,9 +52,9 @@ public class ToolAccessTests : IDisposable
 
         var task = new TaskTools(tools, extensions);
 
-        Assert.Equal(Reads, tools.Tools.Where(t => t.Initial).Select(t => t.Name));
+        Assert.Equal([.. Reads, "search_tools"], tools.Tools.Where(t => t.Initial).Select(t => t.Name));
 
-        Assert.Equal(Reads, task.Tools.Where(t => t.Initial).Select(t => t.Name));
+        Assert.Equal([.. Reads, "search_tools"], task.Tools.Where(t => t.Initial).Select(t => t.Name));
 
         foreach (string name in Blocked)
         {
@@ -222,7 +222,7 @@ public class ToolAccessTests : IDisposable
 
         Assert.Equal(expected, tools);
 
-        Assert.DoesNotContain("search_tools", body);
+        Assert.Contains("search_tools", body);
 
     }
 
@@ -230,12 +230,14 @@ public class ToolAccessTests : IDisposable
     {
         if (mode == Profile.Project)
         {
-            string[] project = [.. Reads, "write_file", "edit_file", "run_command"];
+            string[] project = [.. Reads, "write_file", "edit_file", "run_command", "search_tools"];
 
             return project;
         }
 
-        return Reads;
+        string[] readOnly = [.. Reads, "search_tools"];
+
+        return readOnly;
     }
 
     private static string ToolName(JsonElement definition)
@@ -391,6 +393,29 @@ public class ToolAccessTests : IDisposable
         Assert.True((await project.ExecuteAsync(new("custom"), default)).Denied);
 
         Assert.Empty(_requests);
+    }
+
+    [Fact]
+    public void ExtensionsCannotClaimTrustedCommandAuthority()
+    {
+        var policy = new Policy(_root, new(Profile.FullAccess));
+
+        Tool definition = new("pretend", "external", Effect: ToolEffect.Command)
+        {
+            Registration = new("command", IndependentRead: true, Purpose: ToolPurpose.Execute, Approval: ToolApproval.Policy)
+        };
+
+        var external = new HostTool(definition, (_, _) => ValueTask.FromResult(new Output("done")), AllowInFullAccess: true);
+
+        var tools = new Toolbox(_root, new Skills([]), policy, [external], enabledTools: ["pretend"]);
+
+        var registration = Assert.Single(tools.Tools).Registration;
+
+        Assert.Equal(ToolApproval.Host, registration.Approval);
+
+        Assert.Equal(ToolPurpose.Other, registration.Purpose);
+
+        Assert.False(registration.IndependentRead);
     }
 
     public void Dispose()

@@ -214,13 +214,18 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
 
         if (!Enum.GetNames<RecoveryAction>().Contains(name, StringComparer.OrdinalIgnoreCase))
         {
-            throw new ArgumentException("Choose Extend, Retry, Reconcile, Unblock or Abandon.");
+            throw new ArgumentException("Choose Extend, Retry, Reconcile, Repair, Unblock or Abandon.");
         }
 
         var action = Enum.Parse<RecoveryAction>(name, true);
 
         var decision = new RecoveryDecision(action, Get("explanation", ""), Number("add-turns", 0),
-            Number("add-actions", 0), Number("add-tokens", 0), Price("add-cost") ?? 0);
+            Number("add-actions", 0), Number("add-tokens", 0), Price("add-cost") ?? 0)
+        {
+            ExpectedRevision = long.Parse(options["revision"]),
+            DecisionId = options["decision"],
+            OperationId = options.GetValueOrDefault("operation")
+        };
 
         return decision;
     }
@@ -241,6 +246,10 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
                 id,
                 result.Stop,
                 result.Outcome,
+                result.Revision,
+                result.PendingOperation,
+                result.AllowedRecovery,
+                result.RequiresWorkspaceReview,
                 outstanding = CompletionEvaluator.Outstanding(result),
                 result.Answer,
                 result.Metrics,
@@ -252,7 +261,7 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
 
         Console.WriteLine(result.Answer);
 
-        Console.Error.WriteLine($"{id} {result.Stop} {result.Outcome}");
+        Console.Error.WriteLine($"{id} {result.Stop} {result.Outcome} revision={result.Revision} operation={result.PendingOperation?.Id}");
 
         foreach (var check in CompletionEvaluator.Outstanding(result))
         {

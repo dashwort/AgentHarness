@@ -46,7 +46,7 @@ public sealed class LocalMcp(string root, Policy policy, string program, string[
 
                 bool failed = result.TryGetProperty("isError", out var error) && error.GetBoolean();
 
-                var output = new Output(result.GetProperty("content").GetRawText(), failed);
+                var output = new Output(result.GetProperty("content").GetRawText(), failed ? OutputKind.Failure : OutputKind.Success);
 
                 return output;
             }, AllowInFullAccess: true);

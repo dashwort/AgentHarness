@@ -1,0 +1,18 @@
+{
+  "task": "sample",
+  "repeat": 1,
+  "version": "5",
+  "format": 2,
+  "turns": [
+    {
+      "inputHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "response": [
+        {
+          "text": "Blue",
+          "inputTokens": 21,
+          "outputTokens": 1
+        }
+      ]
+    }
+  ]
+}

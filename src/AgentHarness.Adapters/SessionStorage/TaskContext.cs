@@ -62,9 +62,9 @@ public sealed class TaskContext(IContextManager inner, SessionExtensions extensi
 
     private static string Guide(ImmutableArray<Tool> available, HashSet<string>? names)
     {
-        bool discover = available.Any(t => t.Name == BuiltinToolNames.SearchTools);
+        var discovery = available.FirstOrDefault(t => t.Registration.Purpose == ToolPurpose.Discover);
 
-        if (names == null || !discover)
+        if (names == null || discovery == null)
         {
             return "";
         }
@@ -73,7 +73,7 @@ public sealed class TaskContext(IContextManager inner, SessionExtensions extensi
 
         if (names.Contains(TaskToolNames.Write))
         {
-            guide += "\nUse search_tools for task extensions. Use task_write to save task files.";
+            guide += $"\nUse {discovery.Name} for task extensions. Use task_write to save task files.";
         }
 
         return guide;

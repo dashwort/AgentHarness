@@ -30,6 +30,8 @@ public sealed class Toolbox : IToolSet
 
     internal int PageSize => _output.PageSize;
 
+    internal ToolBudget? Budget => _output.Budget;
+
     internal Policy Guard => _policy;
 
     /// <inheritdoc/>
@@ -97,11 +99,9 @@ public sealed class Toolbox : IToolSet
 
             bool explicitInitial = _enabled?.Contains(tool.Name) == true && !Selected(BuiltinToolNames.SearchTools);
 
-            bool searchSelected = tool.Name == BuiltinToolNames.SearchTools && _enabled?.Contains(tool.Name) == true;
-
             var definition = tool with
             {
-                Initial = tool.Initial || explicitInitial || searchSelected
+                Initial = tool.Initial || explicitInitial
             };
 
             yield return new(definition, entry.Handler);
@@ -111,9 +111,14 @@ public sealed class Toolbox : IToolSet
         {
             foreach (var extension in custom.Where(e => e.AllowInFullAccess && Selected(e.Definition.Name)))
             {
-                var definition = extension.Definition with
+                var source = extension.Definition;
+
+                bool group = source.Effect == ToolEffect.Inspect && source.Registration.IndependentRead;
+
+                var definition = source with
                 {
-                    Initial = !Selected(BuiltinToolNames.SearchTools) && _enabled?.Contains(extension.Definition.Name) == true
+                    Initial = !Selected(BuiltinToolNames.SearchTools) && _enabled?.Contains(source.Name) == true,
+                    Registration = new(source.Registration.ResourceField, group)
                 };
 
                 yield return new(definition, extension.Handler, AllowInFullAccess: true);
@@ -141,7 +146,8 @@ public sealed class Toolbox : IToolSet
 
             var tool = ToolDiscovery.Define(spec.Name, description, spec.Fields, spec.Initial) with
             {
-                Effect = effect
+                Effect = effect,
+                Registration = spec.Bind(_policy)
             };
 
             yield return new(tool, (call, token) => spec.Invoke(this, call, token));
@@ -174,25 +180,25 @@ public sealed class Toolbox : IToolSet
         }
         catch (FileNotFoundException)
         {
-            var fileMissing = new Output("File not found.", true);
+            var fileMissing = new Output("File not found.", OutputKind.Failure);
 
             return fileMissing;
         }
         catch (DirectoryNotFoundException)
         {
-            var directoryMissing = new Output("Directory not found.", true);
+            var directoryMissing = new Output("Directory not found.", OutputKind.Failure);
 
             return directoryMissing;
         }
         catch (UnauthorizedAccessException)
         {
-            var accessDenied = new Output("Access denied.", true, Denied: true);
+            var accessDenied = new Output("Access denied.", OutputKind.Denied);
 
             return accessDenied;
         }
         catch (IOException)
         {
-            var ioFailure = new Output("I/O operation failed.", true);
+            var ioFailure = new Output("I/O operation failed.", OutputKind.Failure);
 
             return ioFailure;
         }
@@ -218,7 +224,9 @@ public sealed class Toolbox : IToolSet
 
         if (spec?.Accepts(call) == false)
         {
-            bool restricted = IsWorkspaceFile(call.Name) && !_policy.ValidFile(call);
+            bool file = spec.Access is ToolAccess.Read or ToolAccess.Write;
+
+            bool restricted = file && !_policy.ValidFile(call);
 
             var invalid = Output.Invalid("Malformed arguments. Check the required fields and types.", restricted);
 
@@ -250,14 +258,16 @@ public sealed class Toolbox : IToolSet
             return disabled;
         }
 
-        if (IsWorkspaceFile(call.Name) && InvalidRootedPath(call.Get("path")))
+        var metadata = entry.Definition.Registration;
+
+        if (metadata.Workspace && InvalidRootedPath(call.Get(metadata.ResourceField!)))
         {
-            var invalidPath = new Output("Use a project-relative path. Use . for the project folder.", true);
+            var invalidPath = new Output("Use a project-relative path. Use . for the project folder.", OutputKind.Failure);
 
             return invalidPath;
         }
 
-        if (call.Name == BuiltinToolNames.WriteFile && _policy.ValidFile(call))
+        if (metadata.Purpose == ToolPurpose.Create && _policy.ValidFile(call))
         {
             string target = _files.PathFor(call);
 
@@ -269,9 +279,11 @@ public sealed class Toolbox : IToolSet
             }
         }
 
-        if (!await Authorized(call, entry, token))
+        var decision = await Authorized(call, entry, token);
+
+        if (!decision.Allowed)
         {
-            Output denied = new("Permission denied.", true, Denied: true);
+            var denied = Output.Reject("Permission denied.", decision.Refused);
 
             return denied;
         }
@@ -279,15 +291,6 @@ public sealed class Toolbox : IToolSet
         var result = await _execution.ExecuteAsync(entry, call, token);
 
         return result;
-    }
-
-    private static bool IsWorkspaceFile(string name)
-    {
-        bool file = name is BuiltinToolNames.ListDirectory or BuiltinToolNames.SearchContent or BuiltinToolNames.ReadFile;
-
-        file |= name is BuiltinToolNames.WriteFile or BuiltinToolNames.EditFile;
-
-        return file;
     }
 
     private static bool InvalidRootedPath(string? path)
@@ -302,24 +305,26 @@ public sealed class Toolbox : IToolSet
         return invalid;
     }
 
-    private ValueTask<bool> Authorized(Call call, HostTool entry, CancellationToken token)
+    private ValueTask<(bool Allowed, bool Refused)> Authorized(Call call, HostTool entry, CancellationToken token)
     {
-        if (call.Name == BuiltinToolNames.RunCommand)
+        var approval = entry.Definition.Registration.Approval;
+
+        if (approval == ToolApproval.ReviewCommand)
         {
-            // These handlers authorize the actual immutable request before launch.
-            var reviewedByHandler = ValueTask.FromResult(true);
+            // Command approval belongs to the handler that binds the exact launch request.
+            var reviewedByHandler = ValueTask.FromResult((_policy.CanReviewCommand, false));
 
             return reviewedByHandler;
         }
 
-        if (entry.AllowInFullAccess)
+        if (approval == ToolApproval.Host)
         {
-            var trusted = ValueTask.FromResult(_policy.Trusted);
+            var trusted = ValueTask.FromResult((_policy.Trusted, false));
 
             return trusted;
         }
 
-        var allowed = _policy.AllowAsync(call, token);
+        var allowed = _policy.DecideAsync(call, token);
 
         return allowed;
     }
@@ -330,10 +335,7 @@ public sealed class Toolbox : IToolSet
 
         if (!_policy.Trusted && !await ReviewCommand(request, token))
         {
-            Output denied = new("Command denied. Verification skipped. Do not retry using another tool.", true, Denied: true)
-            {
-                ApprovalRefused = true
-            };
+            var denied = Output.Reject("Command denied. Verification skipped. Do not retry using another tool.", true);
 
             return denied;
         }
@@ -364,7 +366,7 @@ public sealed class Toolbox : IToolSet
         new(BuiltinToolNames.ListDirectory, "List folder contents, files and subdirectories.", "path?", ToolAccess.Read, true,
             (box, call, _) => ValueTask.FromResult(box._files.ListDirectory(call))),
         new(BuiltinToolNames.SearchContent, "Find text recursively in workspace files. Like grep.", "query path?", ToolAccess.Read, true,
-            async (box, call, token) => new(await box._files.Search(box._files.PathFor(call), call.Require("query"), token))),
+            async (box, call, token) => await box._files.Search(box._files.PathFor(call), call.Require("query"), token)),
         new(BuiltinToolNames.ReadFile, "Read workspace text. Offset and limit count characters. Negative offset reads from end.",
             "path offset? limit?", ToolAccess.Read, true,
             async (box, call, token) => await FilePage.ReadAsync(box._files.PathFor(call), call, token, box._output.PageSize)),
@@ -374,7 +376,7 @@ public sealed class Toolbox : IToolSet
             async (box, call, token) => await box._files.Write(call, box._files.PathFor(call), token)),
         new(BuiltinToolNames.RunCommand, "", "command", ToolAccess.Command, true,
             async (box, call, token) => await box.RunCommand(call, token)),
-        new(BuiltinToolNames.SearchTools, "Find enabled optional tools by name or purpose.", "query", ToolAccess.Utility, false,
+        new(BuiltinToolNames.SearchTools, "Find enabled optional tools by name or purpose.", "query", ToolAccess.Utility, true,
             (box, call, _) => ValueTask.FromResult(ToolDiscovery.SearchTools(call, box.Tools))),
         new(BuiltinToolNames.SearchSkills, "Find relevant workflow instructions.", "query", ToolAccess.Skill, false,
             (box, call, _) => ValueTask.FromResult(ToolDiscovery.SearchSkills(call, box._skills.Skills))),

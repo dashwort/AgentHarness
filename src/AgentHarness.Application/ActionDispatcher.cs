@@ -12,16 +12,25 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
 
     internal async Task<Reason?> RunCalls(Call[] calls, ImmutableArray<Tool> visible, int budget)
     {
-        if (calls.Length > 1 && !IndependentReads(calls))
+        bool single = calls.Length > 1 && !ToolResources.Independent(protocol, calls, visible);
+
+        Call[] executable = calls;
+
+        if (single)
+        {
+            executable = [calls[0]];
+        }
+
+        if (detector.IsInspection(calls[0].Name) && detector.RepeatedReads(executable))
+        {
+            return Reason.RepeatedAction;
+        }
+
+        if (single)
         {
             var reason = await RunFirst(calls[0], visible, budget);
 
             return reason;
-        }
-
-        if (LoopDetector.IsWorkspaceRead(calls[0].Name) && detector.RepeatedReads(calls))
-        {
-            return Reason.RepeatedAction;
         }
 
         foreach (var action in calls)
@@ -53,26 +62,9 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
             return reason;
         }
 
-        session.Current = session.Current with
-        {
-            Unresolved = "Only the first action was attempted. Check its result before requesting remaining actions separately."
-        };
+        session.Apply(Reminders.Request(RuntimeReminder.Separate));
 
         return null;
-    }
-
-    private bool IndependentReads(Call[] calls)
-    {
-        bool reads = calls.All(c => c.Name == BuiltinToolNames.ReadFile && protocol.Valid(c) && protocol.Get(c, "path") != null);
-
-        if (!reads)
-        {
-            return false;
-        }
-
-        bool distinct = calls.Select(c => protocol.Get(c, "path")).Distinct(StringComparer.Ordinal).Count() == calls.Length;
-
-        return distinct;
     }
 
     private async Task<Reason?> RunAction(Call call, ImmutableArray<Tool> visible, int budget)
@@ -84,20 +76,15 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
             return Reason.ActionLimit;
         }
 
-        var action = protocol.Encode(call);
+        var action = protocol.ActionKey(call);
 
-        var repeated = 1;
+        var repeated = RepeatPolicy.Count(session.Current, action);
 
-        if (session.Current.Plan is { Reviewing: true, Recovered: true } && call.Name != BuiltinToolNames.BlockPlan)
+        if (session.Current.Plan is { Reviewing: true, Recovered: true } && !PlanTool.IsBlock(call.Name))
         {
             var blocked = await plans.BlockPlan("Review still requires work after recovery: " + call.Name);
 
             return blocked;
-        }
-
-        if (session.Current.LastAction == action)
-        {
-            repeated = session.Current.Repeated + 1;
         }
 
         if (_blocked.Contains(action) || detector.IsRepeatedCycle(call, action, repeated))
@@ -105,12 +92,7 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
             return Reason.RepeatedAction;
         }
 
-        session.Current = session.Current with
-        {
-            Pending = call,
-            Repeated = repeated,
-            LastAction = action
-        };
+        session.Apply(new ActionBegan(call, history.Intent(call), action, repeated));
 
         await session.SaveAsync(session.Token);
 
@@ -145,7 +127,7 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
 
     private async Task<Output> ExecuteAndRecord(Call call, ImmutableArray<Tool> visible, int budget, string action)
     {
-        var metrics = session.Current.Metrics;
+        var previous = session.Current.Plan;
 
         var toolStart = Stopwatch.GetTimestamp();
 
@@ -153,6 +135,10 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
 
         if (output.Uncertain)
         {
+            session.Apply(new EffectUncertain(output.Text));
+
+            await session.SaveAsync(CancellationToken.None);
+
             await events.ToolEvent("tool_error", call, output);
 
             return output;
@@ -163,24 +149,20 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
             _blocked.Add(action);
         }
 
-        metrics = metrics with
-        {
-            ExternalTicks = metrics.ExternalTicks + Stopwatch.GetElapsedTime(toolStart).Ticks,
-            Actions = metrics.Actions + 1,
-            ToolErrors = metrics.ToolErrors + (output.Failed ? 1 : 0),
-            Denials = metrics.Denials + (output.Denied ? 1 : 0)
-        };
+        long elapsed = Stopwatch.GetElapsedTime(toolStart).Ticks;
 
-        session.Current = history.RecordToolResult(call, action, output, metrics, budget);
+        session.Apply(history.Observe(call, protocol.Encode(call), output, elapsed, budget));
 
-        if (output.ApprovalRefused)
+        var stop = ReviewResult(output);
+
+        if (stop != null)
         {
-            plans.RecordBlock(output.Text);
+            session.Apply(new RunFinished(stop.Value, events.Dropped));
         }
 
         await session.SaveAsync(CancellationToken.None);
 
-        if (output.ApprovalRefused && session.Current.Plan != null)
+        if (previous != session.Current.Plan)
         {
             await plans.NotifyPlan();
         }
