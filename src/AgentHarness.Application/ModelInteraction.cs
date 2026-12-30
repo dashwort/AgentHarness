@@ -29,8 +29,7 @@ internal sealed class ModelInteraction(SessionCheckpoint session, IModelProvider
 
             var request = input with
             {
-                MaxOutput = admission.Output,
-                SingleAttempt = true
+                MaxOutput = admission.Output
             };
 
             var response = await ReadAttempt(request, metrics, budget, retry);
@@ -112,7 +111,9 @@ internal sealed class ModelInteraction(SessionCheckpoint session, IModelProvider
             await ReportUsage(metrics, start, stream, response?.Error);
         }
 
-        if (budget.Overrun(session.Current.Metrics, stream.Generated, request.MaxOutput) is Reason reason)
+        int settledOutput = session.Current.Metrics.OutputTokens - usage.OutputTokens;
+
+        if (budget.Overrun(session.Current.Metrics, settledOutput, request.MaxOutput) is Reason reason)
         {
             var overrun = new ModelResponse("", [], reason);
 

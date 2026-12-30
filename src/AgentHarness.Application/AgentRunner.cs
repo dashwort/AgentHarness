@@ -18,6 +18,12 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
         get; init;
     }
 
+    /// <summary>Coordinates local writers and records project inputs for verification.</summary>
+    public IWorkspaceGuard? Workspace
+    {
+        get; init;
+    }
+
     /// <summary>Starts a new session.</summary>
     public async Task<State> RunAsync(Request request, CancellationToken token = default)
     {
@@ -25,7 +31,7 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
 
         var saved = await store.LoadAsync(request.Id, token);
 
-        if (saved?.Stop == Reason.Completed)
+        if (saved?.IsClosed == true)
         {
             extensions?.Discard();
         }
@@ -106,7 +112,7 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
 
         if (stopped != null)
         {
-            if (stopped.Stop is Reason.Completed or Reason.Abandoned)
+            if (stopped.IsClosed)
             {
                 extensions?.Discard();
             }
@@ -148,7 +154,9 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
     {
         Budget?.Bind(state.Request.Limits ?? new());
 
-        var session = new SessionCheckpoint(state, store, extensions);
+        using var workspace = new WorkspaceRun(Workspace);
+
+        var session = new SessionCheckpoint(state, store, extensions, workspace);
 
         var events = new SessionEvents(session, observer);
 
@@ -158,7 +166,7 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
 
         var history = new ToolHistory(session, registry, protocol);
 
-        var actions = new ActionDispatcher(session, events, plans, invocation, history, new LoopDetector(session, protocol, registry), protocol);
+        var actions = new ActionDispatcher(session, events, plans, invocation, history, new LoopDetector(session, registry), protocol);
 
         var interaction = new ModelInteraction(session, model, events, protocol);
 
@@ -166,7 +174,7 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
 
         var result = await loop.RunAsync(caller);
 
-        if (result.Stop == Reason.Completed)
+        if (result.IsClosed)
         {
             extensions?.Discard();
         }

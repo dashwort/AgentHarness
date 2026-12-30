@@ -8,6 +8,89 @@ namespace AgentHarness.Tests.Runtime;
 
 public class RunnerTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FailingCheckpointNeverPublishesAnUncommittedResult(bool intent)
+    {
+        var tools = new RunnerCounter();
+
+        var store = new RunnerStore();
+
+        store.BeforeSave = state =>
+        {
+            bool before = intent && state.Pending != null;
+
+            bool after = !intent && state.Metrics.Actions > 0;
+
+            if (before || after)
+            {
+                throw new IOException("Checkpoint unavailable.");
+            }
+        };
+
+        var observer = new PlanObserver(store);
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(new RunnerLoopModel(), tools, store, protocol, new ContextManager(protocol), observer);
+
+        await Assert.ThrowsAsync<IOException>(() => runner.RunAsync(new("fault", "count")));
+
+        Assert.DoesNotContain(observer.Observed, pair => pair.Item.Kind == "tool_result");
+
+        if (intent)
+        {
+            Assert.Equal(0, tools.Count);
+
+            Assert.DoesNotContain(observer.Observed, pair => pair.Item.Kind == "tool");
+
+            return;
+        }
+
+        var started = Assert.Single(observer.Observed, pair => pair.Item.Kind == "tool");
+
+        Assert.NotNull(started.Item.OperationId);
+
+        Assert.Equal(started.Item.OperationId, started.Saved?.PendingOperation?.Id);
+
+        var next = new AgentRunner(new RunnerLoopModel(), tools, store, protocol, new ContextManager(protocol));
+
+        Assert.Equal(Reason.AmbiguousAction, (await next.ResumeAsync("fault")).Stop);
+
+        Assert.Equal(1, tools.Count);
+    }
+
+    [Fact]
+    public async Task ToolNotificationUsesTheSavedOperation()
+    {
+        var store = new RunnerStore();
+
+        var observer = new PlanObserver(store);
+
+        var model = new ScenarioModel(new(Call: new("count")), new("done"));
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(model, new RunnerCounter(), store, protocol, new ContextManager(protocol), observer);
+
+        var final = await runner.RunAsync(new("ok", "count"));
+
+        var id = Assert.Single(final.Evidence).OperationId;
+
+        var start = Assert.Single(observer.Observed, pair => pair.Item.Kind == "tool");
+
+        var result = Assert.Single(observer.Observed, pair => pair.Item.Kind == "tool_result");
+
+        Assert.Equal(id, start.Saved?.PendingOperation?.Id);
+
+        Assert.Equal(id, result.Item.OperationId);
+
+        Assert.Equal(id, Assert.Single(result.Saved!.Evidence).OperationId);
+
+        Assert.Null(result.Saved.Pending);
+    }
+
     [Fact]
     public async Task BoundsRepeatedCallsAndResumesWithoutReplayingPendingActions()
     {

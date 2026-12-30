@@ -61,6 +61,16 @@ public static class CompletionEvaluator
         }
     }
 
+    /// <summary>Requests a final read only for a candidate verification.</summary>
+    public static bool NeedsFinalObservation(State state)
+    {
+        bool eligible = !state.Request.Requirements.IsEmpty && state.Metrics.Denials <= state.AcknowledgedDenials;
+
+        bool ready = eligible && !Outstanding(state).Any();
+
+        return ready;
+    }
+
     private static TaskOutcome AssessChecks(State state)
     {
         foreach (var check in Outstanding(state))
@@ -72,13 +82,13 @@ public static class CompletionEvaluator
                 return TaskOutcome.Blocked;
             }
 
-            if (observation != null)
+            if (observation != null && !Succeeded(observation))
             {
                 return TaskOutcome.Failed;
             }
         }
 
-        bool incomplete = Outstanding(state).Any();
+        bool incomplete = Outstanding(state).Any() || state.FinalWorkspace == null;
 
         var outcome = incomplete ? TaskOutcome.Partial : TaskOutcome.Verified;
 
@@ -87,6 +97,13 @@ public static class CompletionEvaluator
 
     private static bool Passed(Evidence? observation)
     {
+        bool passed = Succeeded(observation) && observation?.Before?.Matches(observation.After) == true;
+
+        return passed;
+    }
+
+    private static bool Succeeded(Evidence? observation)
+    {
         bool passed = observation is { Result: ToolResultCode.Success, ExitCode: 0 };
 
         return passed;
@@ -94,16 +111,44 @@ public static class CompletionEvaluator
 
     private static Evidence? Observation(State state, VerificationRequirement check)
     {
-        foreach (var item in state.Evidence.Skip(state.EvidenceStart).Reverse())
+        var expected = state.FinalWorkspace;
+
+        bool fresh = state.Stop != Reason.Completed || expected != null;
+
+        for (int index = state.Evidence.Length - 1; index >= state.EvidenceStart; index--)
         {
-            if (item.Effect == ToolEffect.Command && item.Capability == nameof(ToolPurpose.Execute) && item.Resource == check.Command)
-            {
-                return item;
-            }
+            var item = state.Evidence[index];
 
             if (Invalidates(state, item))
             {
                 break;
+            }
+
+            if (item.Effect != ToolEffect.Command || item.Capability != nameof(ToolPurpose.Execute))
+            {
+                continue;
+            }
+
+            if (item.Resource == check.Command && !Succeeded(item))
+            {
+                return item;
+            }
+
+            expected ??= item.After;
+
+            if (expected == null || !expected.Matches(item.Before) || !expected.Matches(item.After))
+            {
+                fresh = false;
+            }
+
+            if (item.Resource == check.Command && !fresh)
+            {
+                return null;
+            }
+
+            if (item.Resource == check.Command)
+            {
+                return item;
             }
         }
 

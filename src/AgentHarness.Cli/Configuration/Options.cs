@@ -12,7 +12,7 @@ static class Options
         "think", "trust-project", "no-commands", "review-files"];
 
     static readonly HashSet<string> Strings = ["config", "provider", "model", "endpoint", "workspace", "state",
-        "revision", "operation", "decision", "to", "access", "id", "check", "recover", "explanation", "add-turns", "add-actions", "add-tokens", "add-cost", "input-price", "output-price", "window", "turns", "actions", "tokens", "cost", "seconds",
+        "revision", "operation", "decision", "access", "id", "check", "recover", "explanation", "add-turns", "add-actions", "add-tokens", "add-cost", "input-price", "output-price", "window", "turns", "actions", "tokens", "cost", "seconds",
         "retries", "context", "mcp", "model-profile", "output", "tool-chars", "compact-at", "compact-to"];
 
     static string Value(string name, string value)
@@ -80,11 +80,6 @@ static class Options
 
     private static void ValidateRecovery(string? command, Dictionary<string, string> options)
     {
-        if (options.ContainsKey("to") != (command == "migrate"))
-        {
-            throw new ArgumentException("Use migrate SESSION --to NEW_SESSION.");
-        }
-
         bool recovery = options.Keys.Any(key => key.StartsWith("add-") || key == "recover");
 
         bool bound = options.Keys.Any(key => key is "revision" or "operation" or "decision");
@@ -173,7 +168,7 @@ static class Options
         {
             [] => true,
             ["run", _, ..] => true,
-            ["resume" or "inspect" or "migrate", _] => true,
+            ["resume" or "inspect", _] => true,
             ["models" or "tools" or "skills", "list"] => true,
             _ => false
         };

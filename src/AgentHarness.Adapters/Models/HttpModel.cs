@@ -48,87 +48,6 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
 
     public async IAsyncEnumerable<Delta> StreamAsync(ModelInput input, [EnumeratorCancellation] CancellationToken token)
     {
-        if (input.SingleAttempt)
-        {
-            await foreach (var delta in SingleRequest(input, token))
-            {
-                yield return delta;
-            }
-
-            yield break;
-        }
-
-        await foreach (var delta in StandaloneRequest(input, token))
-        {
-            yield return delta;
-        }
-    }
-
-    private async IAsyncEnumerable<Delta> StandaloneRequest(ModelInput input, [EnumeratorCancellation] CancellationToken token)
-    {
-        bool textTools = false;
-
-        int? totalInput = null;
-
-        int? totalOutput = null;
-
-        bool canFallback = ollama && capabilities.Structured && input.Tools.Length > 0;
-
-        while (true)
-        {
-            bool answered = false;
-
-            int? prompt = null;
-
-            int? generated = null;
-
-            await foreach (var delta in StreamResponse(input, textTools, token))
-            {
-                answered |= HasResult(delta);
-
-                prompt = delta.InputTokens ?? prompt;
-
-                generated = delta.OutputTokens ?? generated;
-
-                yield return delta;
-            }
-
-            totalInput = AddCounts(totalInput, prompt);
-
-            totalOutput = AddCounts(totalOutput, generated);
-
-            if (!answered && !textTools && canFallback)
-            {
-                if (generated >= input.MaxOutput)
-                {
-                    break;
-                }
-
-                // Some Ollama models return an empty completed response with native tools.
-                textTools = true;
-
-                input = input with
-                {
-                    MaxOutput = input.MaxOutput - (generated ?? 0)
-                };
-
-                continue;
-            }
-
-            if (textTools)
-            {
-                yield return new(InputTokens: totalInput, OutputTokens: totalOutput)
-                {
-                    TextTools = true
-                };
-            }
-
-            break;
-        }
-    }
-
-    private async IAsyncEnumerable<Delta> SingleRequest(ModelInput input, [EnumeratorCancellation] CancellationToken token)
-    {
         bool answered = false;
 
         int generated = 0;
@@ -159,18 +78,6 @@ public sealed class HttpModel(HttpClient client, Capabilities capabilities, Uri 
         bool result = stopped || !string.IsNullOrWhiteSpace(delta.Text) || delta.Call != null;
 
         return result;
-    }
-
-    private static int? AddCounts(int? first, int? second)
-    {
-        if (first == null && second == null)
-        {
-            return null;
-        }
-
-        int count = (first ?? 0) + (second ?? 0);
-
-        return count;
     }
 
     private async IAsyncEnumerable<Delta> StreamResponse(ModelInput input, bool textTools,

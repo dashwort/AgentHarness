@@ -3,7 +3,7 @@ using AgentHarness.Domain;
 
 namespace AgentHarness.Application;
 
-internal sealed class LoopDetector(SessionCheckpoint session, IModelProtocol protocol, IToolRegistry registry)
+internal sealed class LoopDetector(SessionCheckpoint session, IToolRegistry registry)
 {
     internal bool IsRepeatedCycle(Call call, string key, int count)
     {
@@ -19,10 +19,8 @@ internal sealed class LoopDetector(SessionCheckpoint session, IModelProtocol pro
         return read;
     }
 
-    internal bool RepeatedReads(Call[] calls)
+    internal bool RepeatedReads(string[] keys)
     {
-        var keys = calls.Select(protocol.ActionKey).ToArray();
-
         var repeated = RepeatPolicy.RepeatedReads(session.Current, keys);
 
         return repeated;

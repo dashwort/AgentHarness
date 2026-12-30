@@ -108,9 +108,9 @@ public sealed record AttemptBudget(Limits Limits, Capabilities Provider, int Pro
     }
 
     /// <summary>Stops responses that exceeded an estimate before using their text or calls.</summary>
-    public Reason? Overrun(Metrics usage, int? reportedOutput, int admittedOutput)
+    public Reason? Overrun(Metrics usage, int settledOutput, int admittedOutput)
     {
-        if (reportedOutput > admittedOutput)
+        if (settledOutput > admittedOutput)
         {
             return Reason.OutputLimit;
         }

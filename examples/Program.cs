@@ -18,6 +18,23 @@ if (result.Outcome != TaskOutcome.Unverified || result.Evidence.Length != 1 || r
     throw new InvalidOperationException("The packaged runtime did not return the recorded file value.");
 }
 
+var restored = await session.InspectAsync(id, default)
+    ?? throw new InvalidOperationException("The saved session is missing.");
+
+if (restored.History.Length != 2 ||
+    restored.History[0].Invocation is not { Name: BuiltinToolNames.ReadFile, ProviderCallId: "sample-read" } ||
+    restored.History[1].Receipt is not { Name: BuiltinToolNames.ReadFile, Code: ToolResultCode.Success } ||
+    restored.Evidence.Single().OperationId != result.Evidence[0].OperationId)
+{
+    throw new InvalidOperationException("The saved read and its receipt did not round-trip.");
+}
+
+var saved = await new SessionArchive(home).InspectAsync(id);
+if (saved.CanResume || saved.Outcome != result.Outcome || saved.Revision != restored.Revision)
+{
+    throw new InvalidOperationException("The completed read should be closed.");
+}
+
 Console.WriteLine($"{result.Answer} ({result.Outcome})");
 
 sealed class SampleProvider : IModelProvider
@@ -30,12 +47,15 @@ sealed class SampleProvider : IModelProvider
         token.ThrowIfCancellationRequested();
         await Task.Yield();
 
-        if (input.Messages.Any(message => message.Text.Contains("Juniper914", StringComparison.Ordinal)))
+        if (input.Messages.Any(message =>
+            message.Receipt is { Name: BuiltinToolNames.ReadFile, Code: ToolResultCode.Success } &&
+            message.Text.Contains("Juniper914", StringComparison.Ordinal)))
         {
             yield return new Delta("Juniper914");
             yield break;
         }
 
-        yield return new Delta(Call: new Call(BuiltinToolNames.ReadFile, """{"path":"sample.txt"}"""));
+        var read = new Call(BuiltinToolNames.ReadFile, """{"path":"sample.txt"}""") { ProviderCallId = "sample-read" };
+        yield return new Delta(Call: read);
     }
 }

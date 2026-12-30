@@ -250,6 +250,7 @@ internal sealed class CliWorkspace(Dictionary<string, string> initialOptions, Li
                 result.PendingOperation,
                 result.AllowedRecovery,
                 result.RequiresWorkspaceReview,
+                result.CanResume,
                 outstanding = CompletionEvaluator.Outstanding(result),
                 result.Answer,
                 result.Metrics,

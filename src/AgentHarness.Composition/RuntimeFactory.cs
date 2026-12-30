@@ -1,5 +1,4 @@
 using AgentHarness.Protocol;
-using Microsoft.Extensions.DependencyInjection;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Adapters.SessionStorage;
 using AgentHarness.Adapters.SkillCatalog;
@@ -85,28 +84,28 @@ public sealed class RuntimeFactory
 
         var ports = _options.Decorate?.Invoke(tools, _policy) ?? tools;
 
-        var services = new ServiceCollection();
+        var trace = new SessionTrace(folder);
 
-        services.AddSingleton(_ => new SessionTrace(folder));
-
-        services.AddSingleton<IExecutionObserver>(services =>
-            new SessionObservers(services.GetRequiredService<SessionTrace>(), observer));
-
-        services.AddSingleton<IAgentRunner>(services => new AgentRunner(model, ports, sessions, protocol, context,
-            services.GetRequiredService<IExecutionObserver>(), extensions)
+        try
         {
-            Budget = budget
-        });
+            var events = new SessionObservers(trace, observer);
 
-        var provider = services.BuildServiceProvider(new ServiceProviderOptions
+            var runner = new AgentRunner(model, ports, sessions, protocol, context, events, extensions)
+            {
+                Workspace = new ProjectWorkspace(_options.Workspace),
+                Budget = budget
+            };
+
+            var session = new RuntimeSession(runner, context, sessions, ports, trace, budget.Defaults);
+
+            return session;
+        }
+        catch
         {
-            ValidateOnBuild = true,
-            ValidateScopes = true
-        });
+            await trace.DisposeAsync();
 
-        var session = new RuntimeSession(provider.GetRequiredService<IAgentRunner>(), context, sessions, ports, provider, budget.Defaults);
-
-        return session;
+            throw;
+        }
     }
 
     private async Task<TaskTools> CreateTools(string? folder, SessionExtensions extensions, ToolBudget budget, CancellationToken token)

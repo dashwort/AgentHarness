@@ -16,8 +16,7 @@
     <value>AgentHarness (.NET 10)
   run "objective" --provider ollama --model qwen3.5:9b [--workspace DIR] [--access ReadOnly|Project|FullAccess] [--check "exact command"] [--json]
   resume ID --provider ollama --model qwen3.5:9b [same workspace and permissions]
-  inspect ID [--state DIR]  (offline, shows revision and pending operation)
-  migrate ID --to NEW_ID [--state DIR]  (copy a safe legacy direct answer)
+  inspect ID [--state DIR]  (offline, shows plan, revision and pending operation)
   Recovery requires --revision N --decision UNIQUE_ID [--operation PENDING_ID]
   --recover Extend|Retry|Reconcile|Unblock|Repair|Abandon [--explanation TEXT]
   Additional budgets require a recovery decision. Use --add-turns N --add-actions N --add-tokens N --add-cost AMOUNT

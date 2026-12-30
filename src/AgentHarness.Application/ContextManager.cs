@@ -37,8 +37,6 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
 
         AddConversation(state, messages, conversationBudget, ref used);
 
-        var historyStart = messages.Count;
-
         var historySize = history.Sum(m => Estimate(protocol.Encode(m)) + 16);
 
         int historyBudget = budget;
@@ -51,7 +49,7 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
             historyBudget = Math.Max(used + room, (int)((long)budget * limits.CompactTo / 100));
         }
 
-        historyStart = AddHistory(history, state.Plan, messages, historyStart, historyBudget, ref used);
+        AddHistory(history, state.Plan, messages, historyBudget, ref used);
 
         var compacted = messages.Count < history.Length + state.Request.Conversation.Length + initial;
 
@@ -60,13 +58,7 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
             AddReminder(messages, objective, state.Plan, budget, ref used);
         }
 
-        var toolIndices = Enumerable.Range(0, (messages.Count - historyStart) / 2)
-            .Select(index => historyStart + index * 2).ToImmutableArray();
-
-        var input = new ModelInput([.. messages], available, Math.Min(limits.Output, Math.Max(1, budget - used)))
-        {
-            ToolCallIndices = toolIndices
-        };
+        var input = new ModelInput([.. messages], available, Math.Min(limits.Output, Math.Max(1, budget - used)));
 
         var result = new Context(input, used, compacted);
 
@@ -160,6 +152,8 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
             string review = checklist + "\nReview the original request and corrections against actual results in order. " +
                 "Check for omitted work, errors and checks needed after changes. A plan is not proof. Distinguish child failures from launcher exit codes. ";
 
+            review += "Run remaining required commands exactly as listed before reporting completion. ";
+
             if (!plan.Recovered)
             {
                 review += "If work is missing, call amend_plan once listing just the missing work. ";
@@ -191,7 +185,7 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
         {
             var result = state.History[i + 1];
 
-            if (result.Receipt is { } receipt && PlanTool.IsPlan(receipt.Name))
+            if (result.Receipt is { } receipt && BuiltinToolNames.IsPlan(receipt.Name))
             {
                 continue;
             }
@@ -212,9 +206,9 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
 
         for (int index = conversation.Length - 2; index >= 0; index -= 2)
         {
-            var user = conversation[index];
+            var user = new Message(conversation[index].Role, conversation[index].Text);
 
-            var assistant = conversation[index + 1];
+            var assistant = new Message(conversation[index + 1].Role, conversation[index + 1].Text);
 
             if (user.Role != "user" || assistant.Role != "assistant")
             {
@@ -253,9 +247,11 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
         }
     }
 
-    private int AddHistory(ImmutableArray<Message> history, TaskPlan? plan, List<Message> messages, int historyStart, int budget, ref int used)
+    private void AddHistory(ImmutableArray<Message> history, TaskPlan? plan, List<Message> messages, int budget, ref int used)
     {
-        var seen = new HashSet<string>();
+        int historyStart = messages.Count;
+
+        var seen = new HashSet<(Call? Invocation, string Text, string Result)>();
 
         int reserve = 0;
 
@@ -272,17 +268,16 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
 
             var result = history[i + 1];
 
-            int boundary = result.Text.IndexOf(" ok: ", StringComparison.Ordinal);
-
-            if (boundary > 0)
+            if (result.Receipt is { Code: ToolResultCode.Success } receipt &&
+                result.Text.StartsWith(receipt.Name + " ok: ", StringComparison.Ordinal))
             {
                 result = result with
                 {
-                    Text = result.Text[..boundary] + " ok:\n" + result.Text[(boundary + 5)..]
+                    Text = receipt.Name + " ok:\n" + result.Text[(receipt.Name.Length + 5)..]
                 };
             }
 
-            if (plan == null && !seen.Add(action.Text + "\n" + result.Text))
+            if (plan == null && !seen.Add((action.Invocation, action.Text, result.Text)))
             {
                 continue;
             }
@@ -291,11 +286,7 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
 
             if (size + used + reserve > budget)
             {
-                int before = messages.Count;
-
                 AddSummary(history, i, messages, historyStart, budget, ref used);
-
-                historyStart += messages.Count - before;
 
                 break;
             }
@@ -304,8 +295,6 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
 
             used += size;
         }
-
-        return historyStart;
     }
 
     private void AddSummary(ImmutableArray<Message> history, int last, List<Message> messages, int start, int budget, ref int used)

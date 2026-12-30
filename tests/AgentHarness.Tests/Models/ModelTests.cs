@@ -40,33 +40,63 @@ public class ModelTests
         Assert.Equal(fallback ? "done" : """{"name":"count","arguments":{}}""", state.Answer);
     }
 
+    private const string Empty = """{"message":{"role":"assistant","content":""},"done":true,"prompt_eval_count":10,"eval_count":5}""";
+
+    private const string Answer = """{"message":{"content":"done"},"done":true,"prompt_eval_count":12,"eval_count":7}""";
+
     [Fact]
-    public async Task RetriesEmptyOllamaToolResponseWithTextTools()
+    public async Task EmptyOllamaResponseSignalsFallbackWithoutAnotherRequest()
     {
-        const string empty = """{"message":{"role":"assistant","content":""},"done":true,"prompt_eval_count":10,"eval_count":5}""";
-
-        const string answer = """{"message":{"role":"assistant","content":"{\"name\":\"write_file\",\"arguments\":{\"path\":\"a\"}}"},"done":true,"prompt_eval_count":12,"eval_count":7}""";
-
-        using var handler = new SequenceHandler(empty, answer);
+        using var handler = new SequenceHandler(Empty, Answer);
 
         using var client = new HttpClient(handler);
 
-        var model = new HttpModel(client, new("qwen3:8b"), new Uri("http://localhost:11434"), true);
+        var model = new HttpModel(client, new("fixture"), new Uri("http://localhost"), true);
+
+        var input = new ModelInput([new("system", "Solve"), new("user", "Create")], [new("count", "Count")], 500);
 
         var deltas = new List<Delta>();
 
-        var previousCall = Wire.Encode(new Call(BuiltinToolNames.ReadFile, """{"path":"a"}"""));
-
-        await foreach (var delta in model.StreamAsync(new([new("system", "Solve"), new("user", "Create a file"),
-            new("assistant", previousCall), new("user", "read_file ok: content")],
-            [new(BuiltinToolNames.WriteFile, "Write")], 500), default))
+        await foreach (var delta in model.StreamAsync(input, default))
         {
             deltas.Add(delta);
         }
 
-        Assert.Equal(2, handler.Requests.Count);
+        Assert.Single(handler.Requests);
 
-        using var fallback = JsonDocument.Parse(handler.Requests[1]);
+        Assert.Single(deltas, d => d.Finish == ModelFinish.TextFallback);
+
+        Assert.Contains(deltas, d => d.InputTokens == 10 && d.OutputTokens == 5);
+    }
+
+    [Fact]
+    public async Task RunnerAdmitsReducedTextFallbackWithoutReplayingNativePairs()
+    {
+        const string first = """{"message":{"tool_calls":[{"function":{"name":"count","arguments":{}}}]},"done":true,"prompt_eval_count":20,"eval_count":3}""";
+
+        using var handler = new SequenceHandler(first, Empty, Answer);
+
+        using var client = new HttpClient(handler);
+
+        var model = new HttpModel(client, new("fixture"), new Uri("http://localhost"), true);
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(model, new RunnerCounter(), new RunnerStore(), protocol, new ContextManager(protocol));
+
+        var state = await runner.RunAsync(new("fallback", "Count", new(Output: 500)));
+
+        Assert.Equal(3, handler.Requests.Count);
+
+        Assert.Equal(3, state.Metrics.ModelCalls);
+
+        Assert.Equal(42, state.Metrics.InputTokens);
+
+        Assert.Equal(15, state.Metrics.OutputTokens);
+
+        Assert.Equal("done", state.Answer);
+
+        using var fallback = JsonDocument.Parse(handler.Requests[2]);
 
         Assert.False(fallback.RootElement.TryGetProperty("tools", out _));
 
@@ -79,11 +109,27 @@ public class ModelTests
 
         Assert.Equal("user", catalog.GetProperty("role").GetString());
 
-        Assert.Contains("write_file", catalog.GetProperty("content").GetString());
+        Assert.Contains("count", catalog.GetProperty("content").GetString());
+    }
 
-        Assert.Contains(deltas, delta => Wire.ParseCall(delta.Text)?.Name == BuiltinToolNames.WriteFile);
+    [Fact]
+    public async Task EmptyFallbackDoesNotRequestAnotherFallback()
+    {
+        using var handler = new SequenceHandler(Empty, Empty, Answer);
 
-        Assert.Contains(deltas, delta => delta.InputTokens == 22 && delta.OutputTokens == 12);
+        using var client = new HttpClient(handler);
+
+        var model = new HttpModel(client, new("fixture"), new Uri("http://localhost"), true);
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(model, new RunnerCounter(), new RunnerStore(), protocol, new ContextManager(protocol));
+
+        var result = await runner.RunAsync(new("empty", "Test", new(Retries: 0)));
+
+        Assert.Equal(Reason.ModelError, result.Stop);
+
+        Assert.Equal(2, handler.Requests.Count);
     }
 
     [Theory]
@@ -97,11 +143,15 @@ public class ModelTests
 
         var deltas = new List<Delta>();
 
-        await foreach (var delta in model.StreamAsync(new([new("user", "test"), new("assistant", Wire.Encode(new Call(BuiltinToolNames.ReadFile, """{"path":"a"}"""))),
-            new("user", "read_file ok: result")], [new(BuiltinToolNames.ReadFile, "read")], 500)
-        {
-            ToolCallIndices = [1]
-        }, default))
+        var call = new Call(BuiltinToolNames.ReadFile, """{"path":"a"}""");
+
+        var invocation = new Message("assistant", "Display only") { Invocation = call };
+
+        var result = new Message("user", "Localized result") { Receipt = new(call.Name, ToolResultCode.Success) };
+
+        var input = new ModelInput([new("user", "test"), invocation, result], [new(BuiltinToolNames.ReadFile, "read")], 500);
+
+        await foreach (var delta in model.StreamAsync(input, default))
         {
             deltas.Add(delta);
         }

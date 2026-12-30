@@ -7,7 +7,7 @@ namespace AgentHarness.Adapters.Models.Responses;
 
 internal sealed class ToolCallParts
 {
-    private readonly SortedDictionary<int, (StringBuilder Name, StringBuilder Arguments)> _parts = [];
+    private readonly SortedDictionary<int, (StringBuilder Name, StringBuilder Arguments, string? Id)> _parts = [];
 
     internal void Add(JsonElement calls)
     {
@@ -26,10 +26,15 @@ internal sealed class ToolCallParts
 
             if (!_parts.TryGetValue(index, out var part))
             {
-                part = (new(), new());
-
-                _parts.Add(index, part);
+                part = (new(), new(), null);
             }
+
+            if (item.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
+            {
+                part.Id = id.GetString();
+            }
+
+            _parts[index] = part;
 
             if (function.TryGetProperty("name", out var name))
             {
@@ -62,7 +67,7 @@ internal sealed class ToolCallParts
     {
         foreach (var part in _parts.Values)
         {
-            var call = new Call(part.Name.ToString(), part.Arguments.ToString());
+            var call = new Call(part.Name.ToString(), part.Arguments.ToString()) { ProviderCallId = part.Id };
 
             if (string.IsNullOrEmpty(call.Name) || !call.Valid())
             {

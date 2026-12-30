@@ -1,5 +1,3 @@
-using AgentHarness.Protocol;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentHarness.Adapters.Security;
 using AgentHarness.Domain;
@@ -10,9 +8,8 @@ namespace AgentHarness.Adapters.SessionStorage;
 /// <summary>Provides sessions for the agent runtime.</summary>
 public sealed class Sessions(string root, string? boundId = null) : ISessionStore
 {
-    private const string Current = "agentharness-run-v2";
-
-    private const string Legacy = "agentharness-run";
+    private readonly Lock _gate = new();
+    private SessionLease? _writer;
 
     /// <summary>Opens the folder owned by this session.</summary>
     public string Folder(string id)
@@ -39,157 +36,80 @@ public sealed class Sessions(string root, string? boundId = null) : ISessionStor
         return sessionFolder;
     }
 
-    /// <summary>Performs lease asynchronously.</summary>
-
+    /// <inheritdoc/>
     public ValueTask<IAsyncDisposable> LeaseAsync(string id, CancellationToken token)
     {
-        ValueTask<IAsyncDisposable> returnValue = ValueTask.FromResult<IAsyncDisposable>(File.Open(Paths.Inside(Folder(id), "lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None));
+        token.ThrowIfCancellationRequested();
 
-        return returnValue;
+        lock (_gate)
+        {
+            if (_writer is { Released: false })
+            {
+                throw new IOException("This session store already has a writer.");
+            }
+
+            _writer = new(id, Folder(id));
+
+            var lease = ValueTask.FromResult<IAsyncDisposable>(_writer);
+
+            return lease;
+        }
     }
 
-    /// <summary>Performs load asynchronously.</summary>
-
-    public async ValueTask<State?> LoadAsync(string id, CancellationToken token)
+    /// <inheritdoc/>
+    public ValueTask<State?> LoadAsync(string id, CancellationToken token)
     {
-        var file = Paths.Inside(Folder(id), "checkpoint.json");
+        var writer = _writer;
 
-        if (!File.Exists(file))
+        if (writer is { Released: false, Loaded: false } && writer.Id == id)
         {
-            return null;
+            var baseline = writer.LoadAsync(token);
+
+            return baseline;
         }
 
-        var (state, _) = await Read(id, false, token);
+        var snapshot = ReadAsync(id, token);
 
-        return state;
+        return snapshot;
     }
 
-    /// <summary>Reads a known checkpoint without creating files, acquiring a write lease or starting a model.</summary>
+    /// <inheritdoc/>
+    public ValueTask SaveAsync(State state, CancellationToken token)
+    {
+        var writer = _writer;
+
+        if (writer is not { Released: false, Loaded: true } || writer.Id != state.Request.Id)
+        {
+            throw new InvalidOperationException("Lease and load this session before saving.");
+        }
+
+        var save = writer.SaveAsync(state, token);
+
+        return save;
+    }
+
+    /// <summary>Reads a saved session without modifying the writer or the session files.</summary>
     public async ValueTask<SessionInspection> InspectAsync(string id, CancellationToken token)
     {
-        var (state, format) = await Read(id, true, token);
+        var state = await ReadAsync(id, token) ?? throw new FileNotFoundException("Missing session.");
 
-        bool current = format == Current;
-
-        IReadOnlyList<RecoveryAction> available = Array.Empty<RecoveryAction>();
-
-        if (current)
-        {
-            available = state.AllowedRecovery;
-        }
-
-        var summary = new SessionInspection(format, id, current ? state.Revision : null, state.Stop, state.Outcome,
-            state.PendingOperation, state.Pending?.Name, available, state.RequiresWorkspaceReview);
+        var summary = new SessionInspection(CheckpointFile.Format, id, state.Revision, state.Stop, state.Outcome,
+            state.PendingOperation, state.Pending?.Name, state.AllowedRecovery, state.RequiresWorkspaceReview,
+            state.Plan, state.CanResume);
 
         return summary;
     }
 
-    /// <summary>Creates a new session for a safe legacy answer. Preserves the original and rejects collisions.</summary>
-    public async ValueTask<SessionInspection> CopyAsync(string id, string destination, CancellationToken token)
+    private async ValueTask<State?> ReadAsync(string id, CancellationToken token)
     {
-        var (state, format) = await Read(id, true, token);
+        string folder = ResolveFolder(id);
 
-        if (format != Legacy)
-        {
-            throw new InvalidDataException("Only legacy checkpoints can be copied.");
-        }
+        var checkpoint = await CheckpointFile.ReadAsync(folder, token);
 
-        var copy = SessionTransitions.CopyLegacy(state, destination);
+        using var history = new SessionHistory(folder, false);
 
-        EvidenceRules.ValidateStored(copy);
+        var state = await history.RestoreAsync(checkpoint, id, token);
 
-        if (Directory.Exists(ResolveFolder(destination)))
-        {
-            throw new IOException("Destination already exists.");
-        }
-
-        await using var lease = await LeaseAsync(destination, token);
-
-        if (await LoadAsync(destination, token) != null)
-        {
-            throw new IOException("Destination already exists.");
-        }
-
-        await SaveAsync(copy, token);
-
-        var inspection = await InspectAsync(destination, token);
-
-        return inspection;
-    }
-
-    private async ValueTask<(State State, string Format)> Read(string id, bool inspect, CancellationToken token)
-    {
-        var file = Paths.Inside(ResolveFolder(id), "checkpoint.json");
-
-        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(file, token));
-
-        var rootElement = document.RootElement;
-
-        bool tagged = rootElement.TryGetProperty("format", out var format);
-
-        bool known = tagged && format.ValueKind == JsonValueKind.String;
-
-        string? version = null;
-
-        if (known)
-        {
-            version = format.GetString();
-        }
-
-        bool legacy = version == Legacy && inspect;
-
-        if (version != Current && !legacy)
-        {
-            throw new InvalidDataException("Unsupported checkpoint format. Start a new run.");
-        }
-
-        var state = rootElement.GetProperty("state").Deserialize<State>(Wire.Checkpoints);
-
-        if (state?.Request.Id != id)
-        {
-            throw new InvalidDataException("Session ID mismatch.");
-        }
-
-        if (!legacy)
-        {
-            EvidenceRules.ValidateStored(state);
-        }
-
-        var result = (state, version!);
-
-        return result;
-    }
-
-    /// <summary>Performs save asynchronously.</summary>
-
-    public async ValueTask SaveAsync(State state, CancellationToken token)
-    {
-        EvidenceRules.ValidateStored(state);
-
-        var dir = Folder(state.Request.Id);
-
-        var destination = Paths.Inside(dir, "checkpoint.json");
-
-        if (File.Exists(destination))
-        {
-            await Read(state.Request.Id, false, token);
-        }
-
-        var temp = Path.Combine(dir, Guid.NewGuid() + ".tmp");
-
-        try
-        {
-            await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(new
-            {
-                format = Current,
-                state
-            }, Wire.Checkpoints), token);
-
-            File.Move(temp, destination, true);
-        }
-        finally
-        {
-            File.Delete(temp);
-        }
+        return state;
     }
 }

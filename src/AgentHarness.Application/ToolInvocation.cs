@@ -46,7 +46,7 @@ internal sealed class ToolInvocation(SessionCheckpoint session, IToolExecutor ex
                     help = $"Unknown tool. Use {discovery.Name} to check availability.";
                 }
 
-                var unknown = Output.Invalid(help, denied: true);
+                var unknown = Output.Invalid(help);
 
                 return unknown;
             }

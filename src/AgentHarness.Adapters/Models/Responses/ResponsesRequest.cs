@@ -1,4 +1,3 @@
-using AgentHarness.Protocol;
 using System.Text.Json;
 using AgentHarness.Domain;
 
@@ -64,11 +63,9 @@ internal static class ResponsesRequest
         {
             var message = input.Messages[index];
 
-            var call = ToolCall(input, index);
-
-            if (call != null && index + 1 < input.Messages.Length)
+            if (input.RecordedCall(index) is Call call)
             {
-                history.Append(messages, call, message.ProviderCallId, "call_" + index, input.Messages[++index].Text);
+                history.Append(messages, call, "call_" + index, input.Messages[++index].Text);
 
                 continue;
             }
@@ -81,31 +78,5 @@ internal static class ResponsesRequest
         }
 
         return messages;
-    }
-
-    private static Call? ToolCall(ModelInput input, int index)
-    {
-        bool marked = input.ToolCallIndices.Contains(index);
-
-        if (!marked || input.Messages[index].Role != "assistant")
-        {
-            return null;
-        }
-
-        try
-        {
-            var call = JsonSerializer.Deserialize<Call>(input.Messages[index].Text, Wire.Json);
-
-            if (string.IsNullOrWhiteSpace(call?.Name))
-            {
-                return null;
-            }
-
-            return call;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
     }
 }

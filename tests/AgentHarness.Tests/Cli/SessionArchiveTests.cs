@@ -11,58 +11,69 @@ public sealed class SessionArchiveTests : IDisposable
 {
     private readonly DirectoryInfo _home = Directory.CreateTempSubdirectory();
 
-    [Fact]
-    public async Task OldDirectAnswerCopiesOnlyOnceAndCannotExecute()
+    [Theory]
+    [InlineData("agentharness-run", false)]
+    [InlineData("agentharness-run", true)]
+    [InlineData("agentharness-run-v2", false)]
+    [InlineData("agentharness-run-v3", false)]
+    [InlineData("agentharness-run-v3", true)]
+    [InlineData("future", false)]
+    public async Task UnsupportedSessionsStayUntouched(string format, bool pending)
     {
         var store = new Sessions(Path.Combine(_home.FullName, "runs"));
 
         var file = Path.Combine(store.Folder("old"), "checkpoint.json");
 
-        var original = Save(file, "agentharness-run", null);
+        Call? operation = null;
+
+        if (pending)
+        {
+            operation = new("edit");
+        }
+
+        var original = Save(file, format, operation);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => Run("inspect"));
 
         await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadAsync("old", default).AsTask());
-
-        Assert.Equal(0, await Run("inspect"));
-
-        Assert.Equal(0, await Run("migrate", "--to", "copy"));
-
-        var copy = await store.LoadAsync("copy", default);
-
-        Assert.Equal(Reason.Completed, copy!.Stop);
-
-        Assert.Empty(copy.Evidence);
-
-        Assert.Equal("answer", copy.Answer);
-
-        await Assert.ThrowsAsync<IOException>(() => Run("migrate", "--to", "copy"));
 
         Assert.Equal(original, File.ReadAllBytes(file));
     }
 
     [Fact]
-    public async Task PendingAndUnknownStayUntouched()
+    public void RemovedMigrationIsRejected()
+    {
+        Assert.Throws<ArgumentException>(() => Options.Parse(["migrate", "old", "--to", "copy"]));
+
+        Assert.Throws<ArgumentException>(() => Options.Parse(["inspect", "old", "--to", "copy"]));
+
+        Assert.DoesNotContain("migrate", Options.Help);
+    }
+
+    [Fact]
+    public async Task InspectionShowsPlanWithoutChangingCheckpoint()
     {
         var store = new Sessions(Path.Combine(_home.FullName, "runs"));
 
-        var file = Path.Combine(store.Folder("old"), "checkpoint.json");
+        var state = new State(new("old", "test"), "", "", [], [], new()) { Plan = new(["Check inputs"]) };
 
-        var original = Save(file, "agentharness-run", new("edit"));
+        await using var lease = await store.LeaseAsync("old", default);
+
+        await store.LoadAsync("old", default);
+
+        await store.SaveAsync(state, default);
+
+        var path = Path.Combine(store.Folder("old"), "checkpoint.json");
+
+        var original = File.ReadAllBytes(path);
+
+        var summary = await store.InspectAsync("old", default);
+
+        Assert.Contains("Check inputs", Wire.Encode(summary));
 
         Assert.Equal(0, await Run("inspect"));
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => Run("migrate", "--to", "copy"));
-
-        Assert.False(Directory.Exists(Path.Combine(_home.FullName, "runs", "copy")));
-
-        Assert.Equal(original, File.ReadAllBytes(file));
-
-        original = Save(file, "future", null);
-
-        await Assert.ThrowsAsync<InvalidDataException>(() => Run("inspect"));
-
-        await Assert.ThrowsAsync<InvalidDataException>(() => Run("migrate", "--to", "copy"));
-
-        Assert.Equal(original, File.ReadAllBytes(file));
+        Assert.Equal(original, File.ReadAllBytes(path));
     }
 
     private Task<int> Run(string mode, params string[] args)
