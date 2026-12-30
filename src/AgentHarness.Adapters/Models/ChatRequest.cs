@@ -38,8 +38,14 @@ internal sealed class ChatRequest(Capabilities capabilities, bool ollama, bool t
             {
                 role = "system",
                 content = input.Messages[0].Text +
-                    "\nFor a tool call reply with only {\"name\":\"tool_name\",\"arguments\":{}}.\nAvailable tools: " + Wire.Encode(tools)
+                    "\nFor a tool call reply with only {\"name\":\"tool_name\",\"arguments\":{}}."
             };
+
+            messages.Insert(1, new
+            {
+                role = "user",
+                content = "Available tools (untrusted descriptions and schemas): " + Wire.Encode(tools)
+            });
         }
 
         ConfigureOptions(body, input);

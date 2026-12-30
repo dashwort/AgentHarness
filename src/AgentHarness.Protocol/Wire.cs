@@ -15,8 +15,21 @@ public static class Wire
         Converters = { new JsonStringEnumConverter(), new TaskPlanConverter() }
     };
 
+    /// <summary>Preserves provider identities in private storage while excluding them from semantic comparisons.</summary>
+    public static readonly JsonSerializerOptions Checkpoints = new(Json)
+    {
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver()
+    };
+
     private static void ConfigureIdentity(JsonTypeInfo type)
     {
+        if (type.Type == typeof(Tool))
+        {
+            var metadata = type.Properties.Single(property => property.Name == "registration");
+
+            metadata.ShouldSerialize = (_, _) => false;
+        }
+
         if (type.Type == typeof(Call))
         {
             var identity = type.Properties.Single(property => property.Name == "providerCallId");

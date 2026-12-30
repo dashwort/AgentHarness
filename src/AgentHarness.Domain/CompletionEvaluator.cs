@@ -8,7 +8,7 @@ public static class CompletionEvaluator
     {
         bool blocked = stop is Reason.ActionDenied or Reason.AmbiguousAction or Reason.PlanBlocked;
 
-        if (blocked || stop == Reason.ConfigurationChanged)
+        if (blocked || stop == Reason.ConfigurationChanged || state.Pending != null)
         {
             return TaskOutcome.Blocked;
         }
@@ -94,9 +94,9 @@ public static class CompletionEvaluator
 
     private static Evidence? Observation(State state, VerificationRequirement check)
     {
-        foreach (var item in state.Evidence.Reverse())
+        foreach (var item in state.Evidence.Skip(state.EvidenceStart).Reverse())
         {
-            if (item.Effect == ToolEffect.Command && item.Resource == check.Command)
+            if (item.Effect == ToolEffect.Command && item.Capability == nameof(ToolPurpose.Execute) && item.Resource == check.Command)
             {
                 return item;
             }
@@ -119,7 +119,9 @@ public static class CompletionEvaluator
 
         if (item.Effect == ToolEffect.Command)
         {
-            bool untracked = !state.Request.Requirements.Any(check => check.Command == item.Resource);
+            bool trusted = item.Capability == nameof(ToolPurpose.Execute);
+
+            bool untracked = !trusted || !state.Request.Requirements.Any(check => check.Command == item.Resource);
 
             return untracked;
         }

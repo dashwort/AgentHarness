@@ -11,10 +11,7 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
 
         if (current.Request.Planning == PlanningMode.BeforeWork && plan.Items.Length == 0 && current.History.IsEmpty)
         {
-            session.Current = current with
-            {
-                Plan = null
-            };
+            session.Apply(new PlanChanged(null));
 
             var direct = CompleteAnswer(answer);
 
@@ -28,25 +25,16 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
             return completed;
         }
 
-        string reminder = "Call create_plan before replying.";
+        var reminder = plan.Items.Length == 0 ? RuntimeReminder.CreatePlan : RuntimeReminder.CompleteStep;
 
-        if (plan.Items.Length > 0)
-        {
-            reminder = "Your answer is on hold. If the current step is done or its explanation is ready to present, " +
-                "call complete_step now. Otherwise finish the work or call block_plan with the reason.";
-        }
-
-        if (session.Current.Unresolved == reminder)
+        if (session.Current.Reminder == reminder)
         {
             var unfinished = await BlockPlan("Unfinished checklist. " + answer);
 
             return unfinished;
         }
 
-        session.Current = session.Current with
-        {
-            Unresolved = reminder
-        };
+        session.Apply(Reminders.Request(reminder));
 
         await session.SaveAsync(CancellationToken.None);
 
@@ -57,6 +45,8 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
     {
         RecordBlock(reason);
 
+        await session.SaveAsync(CancellationToken.None);
+
         await NotifyPlan();
 
         return Reason.PlanBlocked;
@@ -64,23 +54,7 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
 
     internal void RecordBlock(string reason)
     {
-        var plan = session.Current.Plan;
-
-        if (plan != null)
-        {
-            plan = plan with
-            {
-                Blocker = TextBudget.Clip(reason, 400)
-            };
-        }
-
-        session.Current = session.Current with
-        {
-            Stop = plan == null ? Reason.ActionDenied : Reason.PlanBlocked,
-            Outcome = TaskOutcome.Blocked,
-            Answer = reason,
-            Plan = plan
-        };
+        session.Apply(new WorkBlocked(reason));
     }
 
     internal async ValueTask NotifyPlan()
@@ -100,15 +74,12 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
 
         string cleaned = ReplyFormatting.CleanAnswer(answer, session.Current.Request.Objective);
 
-        session.Current = session.Current with
-        {
-            Answer = cleaned
-        };
+        session.Apply(new AnswerSubmitted(cleaned));
 
         return Reason.Completed;
     }
 
-    private async Task<Output> RecordBlocker(Call call)
+    private Output RecordBlocker(Call call)
     {
         var reason = protocol.Get(call, "reason")?.Trim();
 
@@ -117,14 +88,14 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
             throw new ArgumentException("Provide a reason of 1 to 400 characters.");
         }
 
-        await BlockPlan(reason);
+        RecordBlock(reason);
 
         var result = new Output(reason);
 
         return result;
     }
 
-    internal async Task<Output?> HandlePlanCall(Call call, Tool? tool)
+    internal Output? HandlePlanCall(Call call, Tool? tool)
     {
         if (session.Current.Plan is not TaskPlan plan)
         {
@@ -140,21 +111,14 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
 
             if (call.Name == BuiltinToolNames.BlockPlan)
             {
-                var result = await RecordBlocker(call);
+                var result = RecordBlocker(call);
 
                 return result;
             }
 
             var updated = TaskPlans.Apply(protocol, plan, session.RequestedCursor, call);
 
-            session.Current = session.Current with
-            {
-                Plan = updated,
-                LastAction = null,
-                Repeated = 0
-            };
-
-            await NotifyPlan();
+            session.Apply(new PlanChanged(updated));
 
             string message = "Review requested outcomes.";
 
@@ -172,7 +136,7 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
 
         if (plan.Reviewing || premature)
         {
-            var denied = new Output("Create a plan before work. During review use amend_plan for missing work.", true);
+            var denied = new Output("Create a plan before work. During review use amend_plan for missing work.", OutputKind.Failure);
 
             return denied;
         }

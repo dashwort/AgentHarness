@@ -101,6 +101,11 @@ public sealed class OpenAiResponsesModel(HttpClient client, Capabilities capabil
                 yield return delta;
             }
 
+            if (type == "response.incomplete")
+            {
+                yield break;
+            }
+
             if (type == "response.completed")
             {
                 token.ThrowIfCancellationRequested();
@@ -140,7 +145,7 @@ public sealed class OpenAiResponsesModel(HttpClient client, Capabilities capabil
 
     private static void CheckFailure(string type)
     {
-        if (type is "error" or "response.failed" or "response.incomplete")
+        if (type is "error" or "response.failed")
         {
             throw new IOException("The provider did not complete the response.");
         }

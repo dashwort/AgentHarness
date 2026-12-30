@@ -3,7 +3,7 @@ using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Application;
 
-internal sealed class SessionEvents(SessionCheckpoint session, IExecutionObserver? observer, IModelProtocol protocol)
+internal sealed class SessionEvents(SessionCheckpoint session, IExecutionObserver? observer)
 {
     internal int Dropped
     {
@@ -31,7 +31,8 @@ internal sealed class SessionEvents(SessionCheckpoint session, IExecutionObserve
     {
         var item = new Event(session.Current.Request.Id, kind, call.Name)
         {
-            Display = ToolNotice.Describe(protocol, call, output)
+            OperationId = session.Current.PendingOperation?.Id ?? session.Current.Evidence.LastOrDefault()?.OperationId,
+            Display = ToolNotice.Describe(session.Current, call, output)
         };
 
         await Observe(item);

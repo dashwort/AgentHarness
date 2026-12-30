@@ -87,7 +87,12 @@ public class CliRunTests
 
             Assert.Equal(1, await cli.RunWorkspace(workspace, home, [], model, new(Turns: 0), default));
 
-            var (options, words) = Options.Parse(["resume", "task", "--add-turns", "1"]);
+            Assert.Throws<ArgumentException>(() => Options.Parse(["resume", "task", "--add-turns", "1"]));
+
+            var saved = await new Sessions(Path.Combine(home, "runs")).LoadAsync("task", default);
+
+            var (options, words) = Options.Parse(["resume", "task", "--add-turns", "1",
+                "--revision", saved!.Revision.ToString(), "--decision", "operator-one"]);
 
             var resume = new CliWorkspace(options, words);
 
@@ -174,4 +179,3 @@ public class CliRunTests
         }
     }
 }
-

@@ -1,0 +1,28 @@
+{
+  "format": "agentharness-run",
+  "state": {
+    "request": {
+      "id": "sample",
+      "objective": "Say Blue",
+      "requirements": [],
+      "conversation": [],
+      "planning": "None"
+    },
+    "permissions": "synthetic-read-only",
+    "model": "offline",
+    "history": [],
+    "discovered": [],
+    "stop": "Completed",
+    "outcome": "Answered",
+    "answer": "Blue",
+    "metrics": {
+      "turns": 1,
+      "actions": 0,
+      "inputTokens": 21,
+      "outputTokens": 1,
+      "modelCalls": 1
+    },
+    "evidence": [],
+    "recoveries": []
+  }
+}

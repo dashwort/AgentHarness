@@ -6,44 +6,27 @@ namespace AgentHarness.Application;
 
 internal sealed class ToolHistory(SessionCheckpoint session, IToolRegistry registry, IModelProtocol protocol)
 {
-    internal State RecordToolResult(Call call, string action, Output output, Metrics metrics, int budget)
+    internal ActionObserved Observe(Call call, string action, Output output, long elapsed, int budget)
     {
         var discovered = DiscoverTools(call, output);
 
         var result = FormatResult(call, output, budget);
 
-        var decisions = session.Current.Decisions;
+        var reminder = RuntimeReminder.None;
 
-        string unresolved;
-
-        if (output.Failed)
+        if (!output.Failed && RepeatedRead(output))
         {
-            unresolved = TextBudget.Clip(result, 300);
-        }
-        else
-        {
-            decisions = TextBudget.Clip(protocol.Get(call, "decision") ?? session.Current.Decisions, 400);
-
-            unresolved = TextBudget.Clip(protocol.Get(call, "unresolved") ?? "", 300);
-
-            if (RepeatedRead(call, action, result))
-            {
-                unresolved = "You already received this unchanged result. Use the existing results to answer if complete.";
-            }
+            reminder = RuntimeReminder.Unchanged;
         }
 
-        var updated = session.Current with
-        {
-            Pending = null,
-            Evidence = session.Current.Evidence.Add(ObserveAction(call, output, metrics.Actions)),
-            Metrics = metrics,
-            Discovered = [.. discovered.TakeLast(10)],
-            History = Append(call, action, result, output),
-            Decisions = decisions,
-            Unresolved = unresolved
-        };
+        var request = new Message("assistant", action) { ProviderCallId = call.ProviderCallId };
 
-        return updated;
+        var response = new Message("user", result) { Receipt = new(call.Name, output.Code, output.Reference) };
+
+        var fact = new ActionObserved(ObserveAction(call, output), request, response, [.. discovered.TakeLast(10)],
+            elapsed, Reminders.Describe(reminder), output.ApprovalRefused, Guidance: reminder);
+
+        return fact;
     }
 
     private string FormatResult(Call call, Output output, int budget)
@@ -55,90 +38,88 @@ internal sealed class ToolHistory(SessionCheckpoint session, IToolRegistry regis
         {
             result += $"\nOutput id: {output.Reference}";
 
-            if (registry.Tools.Any(t => t.Name == BuiltinToolNames.GetOutput))
+            var reader = registry.Tools.FirstOrDefault(t => t.Registration.Purpose == ToolPurpose.ReadOutput);
+
+            if (reader != null)
             {
-                result += " Use get_output with offset and limit to read more. Negative offsets read from the end.";
+                result += $" Use {reader.Name} with offset and limit to read more. Negative offsets read from the end.";
             }
         }
 
         return result;
     }
 
-    private ImmutableArray<Message> Append(Call call, string action, string result, Output output)
+    private Evidence ObserveAction(Call call, Output output)
     {
-        var request = new Message("assistant", action) { ProviderCallId = call.ProviderCallId };
+        var intent = session.Current.PendingOperation!;
 
-        var observation = new Message("user", result) { Receipt = new(call.Name, output.Code, output.Reference) };
+        var evidence = new Evidence(0, call.Name, intent.Effect, intent.Resource, output.Code, output.ExitCode,
+            output.Reference, DateTimeOffset.UtcNow)
+        {
+            OperationId = intent.Id,
+            Display = ToolNotice.Describe(session.Current, call, output),
+            Invocation = call,
+            ProviderCallId = call.ProviderCallId,
+            Capability = intent.Capability,
+            ResultText = TextBudget.Clip(output.Text, 64000),
+            Discoveries = [.. output.Discovered],
+            Denied = output.Denied,
+            Matches = output.Matches,
+            StaleEdit = output.StaleEdit
+        };
 
-        var history = session.Current.History.Add(request).Add(observation);
-
-        return history;
+        return evidence;
     }
 
-    private Evidence ObserveAction(Call call, Output output, int action)
+    internal Operation Intent(Call call)
     {
         var tool = registry.Tools.FirstOrDefault(candidate => candidate.Name == call.Name);
 
         var effect = tool?.Effect ?? ToolEffect.Unknown;
 
+        var purpose = tool?.Registration.Purpose ?? ToolPurpose.Other;
+
         if (PlanTool.IsPlan(call.Name))
         {
             effect = ToolEffect.Control;
+
+            purpose = ToolPurpose.Plan;
         }
 
-        string? resource = null;
+        var resource = ToolResources.Select(protocol, call, tool);
 
-        if (protocol.Valid(call))
-        {
-            var key = effect == ToolEffect.Command ? "command" : "path";
+        var operation = new Operation(Guid.NewGuid().ToString("N"), effect, resource, call.ProviderCallId, purpose.ToString());
 
-            resource = protocol.Get(call, key);
-        }
-
-        var evidence = new Evidence(action, call.Name, effect, resource, output.Code, output.ExitCode,
-            output.Reference, DateTimeOffset.UtcNow);
-
-        return evidence;
+        return operation;
     }
 
-    private bool RepeatedRead(Call call, string action, string result)
+    private bool RepeatedRead(Output output)
     {
-        bool read = LoopDetector.IsWorkspaceRead(call.Name);
+        var current = session.Current;
 
-        if (!read)
-        {
-            return false;
-        }
+        var prior = current.Evidence.Skip(current.EvidenceStart).LastOrDefault(item => item.ActionKey == current.LastAction);
 
-        for (int i = session.Current.History.Length - 2; i >= 0; i -= 2)
-        {
-            if (session.Current.History[i].Text == action)
-            {
-                bool unchanged = session.Current.History[i + 1].Text == result;
+        bool inspected = prior is { Effect: ToolEffect.Inspect, Result: ToolResultCode.Success };
 
-                return unchanged;
-            }
-        }
+        bool unchanged = inspected && prior!.ResultText == TextBudget.Clip(output.Text, 64000);
 
-        return false;
+        return unchanged;
     }
 
     private ImmutableArray<string> DiscoverTools(Call call, Output output)
     {
         var discovered = session.Current.Discovered;
 
-        if (!output.Failed && call.Name != BuiltinToolNames.SearchTools && CanOfferDiscovery(discovered))
+        var reader = registry.Tools.FirstOrDefault(t => t.Registration.Purpose == ToolPurpose.ReadOutput);
+
+        if (output.Reference != null && reader != null && !discovered.Contains(reader.Name))
         {
-            discovered = discovered.Add(BuiltinToolNames.SearchTools);
+            discovered = discovered.Add(reader.Name);
         }
 
-        if (output.Reference != null && registry.Tools.Any(t => t.Name == BuiltinToolNames.GetOutput) &&
-            !discovered.Contains(BuiltinToolNames.GetOutput))
-        {
-            discovered = discovered.Add(BuiltinToolNames.GetOutput);
-        }
+        var source = registry.Tools.FirstOrDefault(t => t.Name == call.Name);
 
-        if (call.Name != BuiltinToolNames.SearchTools || output.Failed)
+        if (source?.Registration.Purpose != ToolPurpose.Discover || output.Failed)
         {
             return discovered;
         }
@@ -159,22 +140,5 @@ internal sealed class ToolHistory(SessionCheckpoint session, IToolRegistry regis
         }
 
         return discovered;
-    }
-
-    private bool CanOfferDiscovery(ImmutableArray<string> discovered)
-    {
-        if (discovered.Contains(BuiltinToolNames.SearchTools))
-        {
-            return false;
-        }
-
-        bool enabled = registry.Tools.Any(t => t.Name == BuiltinToolNames.SearchTools && !t.Initial);
-
-        bool optional = registry.Tools.Any(t => !t.Initial && t.Name != BuiltinToolNames.GetOutput &&
-            t.Name != BuiltinToolNames.SearchTools);
-
-        bool available = enabled && optional;
-
-        return available;
     }
 }

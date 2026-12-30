@@ -12,7 +12,7 @@ static class Options
         "think", "trust-project", "no-commands", "review-files"];
 
     static readonly HashSet<string> Strings = ["config", "provider", "model", "endpoint", "workspace", "state",
-        "access", "id", "check", "recover", "explanation", "add-turns", "add-actions", "add-tokens", "add-cost", "input-price", "output-price", "window", "turns", "actions", "tokens", "cost", "seconds",
+        "revision", "operation", "decision", "to", "access", "id", "check", "recover", "explanation", "add-turns", "add-actions", "add-tokens", "add-cost", "input-price", "output-price", "window", "turns", "actions", "tokens", "cost", "seconds",
         "retries", "context", "mcp", "model-profile", "output", "tool-chars", "compact-at", "compact-to"];
 
     static string Value(string name, string value)
@@ -69,18 +69,44 @@ static class Options
             throw new ArgumentException("A check must be declared when starting a run.");
         }
 
-        bool recovery = options.Keys.Any(key => key.StartsWith("add-") || key is "recover" or "explanation");
-
-        if (recovery && words.FirstOrDefault() != "resume")
-        {
-            throw new ArgumentException("Recovery options require resume.");
-        }
+        ValidateRecovery(words.FirstOrDefault(), options);
 
         ValidateNumbers(options);
 
         var parsed = (options, words);
 
         return parsed;
+    }
+
+    private static void ValidateRecovery(string? command, Dictionary<string, string> options)
+    {
+        if (options.ContainsKey("to") != (command == "migrate"))
+        {
+            throw new ArgumentException("Use migrate SESSION --to NEW_SESSION.");
+        }
+
+        bool recovery = options.Keys.Any(key => key.StartsWith("add-") || key == "recover");
+
+        bool bound = options.Keys.Any(key => key is "revision" or "operation" or "decision");
+
+        bool invalid = recovery && command != "resume";
+
+        if (recovery != bound || invalid)
+        {
+            throw new ArgumentException("Recovery requires resume with --revision and --decision.");
+        }
+
+        if (!recovery)
+        {
+            return;
+        }
+
+        bool revision = long.TryParse(options.GetValueOrDefault("revision"), out var number) && number >= 0;
+
+        if (!revision || string.IsNullOrWhiteSpace(options.GetValueOrDefault("decision")))
+        {
+            throw new ArgumentException("Specify the inspected --revision and a unique --decision.");
+        }
     }
 
     static void ParseOption(string[] args, ref int index, Dictionary<string, string> options)
@@ -147,7 +173,7 @@ static class Options
         {
             [] => true,
             ["run", _, ..] => true,
-            ["resume", _] => true,
+            ["resume" or "inspect" or "migrate", _] => true,
             ["models" or "tools" or "skills", "list"] => true,
             _ => false
         };

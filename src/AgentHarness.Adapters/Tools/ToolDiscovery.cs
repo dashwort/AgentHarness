@@ -44,7 +44,7 @@ internal static class ToolDiscovery
 
     internal static Output SearchTools(Call call, IReadOnlyList<Tool> tools)
     {
-        var candidates = tools.Where(t => !t.Initial && t.Name != BuiltinToolNames.SearchTools);
+        var candidates = tools.Where(t => !t.Initial && t.Registration.Purpose != ToolPurpose.Discover);
 
         var matches = Rank.Search(candidates,
             call.Require("query"), t => t.Name, t => t.Description).ToArray();

@@ -10,7 +10,13 @@ public sealed class OutputStore(string? session = null, int pageSize = 1800)
 {
     private readonly Dictionary<string, string> _outputs = [];
 
-    internal int PageSize => pageSize;
+    /// <summary>Gets the session-specific page budget when hosted.</summary>
+    public ToolBudget? Budget
+    {
+        get; init;
+    }
+
+    internal int PageSize => Budget?.PageSize ?? pageSize;
 
     internal async Task<Output> GetOutput(Call call, CancellationToken token)
     {
@@ -18,14 +24,14 @@ public sealed class OutputStore(string? session = null, int pageSize = 1800)
 
         if (!Guid.TryParseExact(id, "N", out _))
         {
-            var getOutputResult = new Output("Invalid id.", true);
+            var getOutputResult = new Output("Invalid id.", OutputKind.Failure);
 
             return getOutputResult;
         }
 
         if (session == null && !_outputs.ContainsKey(id))
         {
-            var outputMissing = new Output("Output not found.", true);
+            var outputMissing = new Output("Output not found.", OutputKind.Failure);
 
             return outputMissing;
         }
@@ -65,9 +71,14 @@ public sealed class OutputStore(string? session = null, int pageSize = 1800)
             };
         }
 
-        int minimum = commandResult ? 0 : 2400;
+        int minimum = 0;
 
-        if (result.Text.Length <= Math.Max(minimum, pageSize))
+        if (!commandResult && Budget == null)
+        {
+            minimum = 2400;
+        }
+
+        if (result.Text.Length <= Math.Max(minimum, PageSize))
         {
             return result;
         }
@@ -85,7 +96,7 @@ public sealed class OutputStore(string? session = null, int pageSize = 1800)
             await File.WriteAllTextAsync(Paths.Inside(session, reference + ".txt"), result.Text, token);
         }
 
-        var preview = TextBudget.Clip(result.Text, pageSize);
+        var preview = TextBudget.Clip(result.Text, PageSize);
 
         if (commandResult)
         {
@@ -115,7 +126,7 @@ public sealed class OutputStore(string? session = null, int pageSize = 1800)
 
     private string CommandPreview(Output result)
     {
-        int limit = Math.Max(1, pageSize / 2);
+        int limit = Math.Max(1, PageSize / 2);
 
         string stdout = StreamPreview(result.Stdout ?? "", limit);
 
@@ -134,7 +145,7 @@ public sealed class OutputStore(string? session = null, int pageSize = 1800)
         return preview;
     }
 
-    private static Output Slice(Call call, string data)
+    private Output Slice(Call call, string data)
     {
         int offset = int.Parse(call.Get("offset") ?? "0");
 
@@ -145,7 +156,9 @@ public sealed class OutputStore(string? session = null, int pageSize = 1800)
 
         var start = Math.Clamp(offset, 0, data.Length);
 
-        var count = Math.Clamp(int.Parse(call.Get("limit") ?? "64000"), 0, data.Length - start);
+        int maximum = Math.Min(Budget?.PageSize ?? int.MaxValue, data.Length - start);
+
+        var count = Math.Clamp(int.Parse(call.Get("limit") ?? "64000"), 0, maximum);
 
         var slicedOutput = new Output(data.Substring(start, count));
 

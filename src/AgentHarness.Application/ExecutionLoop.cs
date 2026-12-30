@@ -73,12 +73,10 @@ internal sealed class ExecutionLoop(SessionCheckpoint session, SessionEvents eve
 
     private async Task<State> Finish(Reason reason)
     {
-        session.Current = session.Current with
+        if (session.Current.Stop == null)
         {
-            Stop = reason,
-            DroppedEvents = events.Dropped,
-            Outcome = CompletionEvaluator.Evaluate(session.Current, reason)
-        };
+            session.Apply(new RunFinished(reason, events.Dropped));
+        }
 
         await session.SaveAsync(CancellationToken.None);
 
@@ -86,10 +84,7 @@ internal sealed class ExecutionLoop(SessionCheckpoint session, SessionEvents eve
 
         if (events.Dropped != session.Current.DroppedEvents)
         {
-            session.Current = session.Current with
-            {
-                DroppedEvents = events.Dropped
-            };
+            session.Apply(new NotificationsDropped(events.Dropped));
 
             await session.SaveAsync(CancellationToken.None);
         }
@@ -106,11 +101,6 @@ internal sealed class ExecutionLoop(SessionCheckpoint session, SessionEvents eve
             return Reason.TurnLimit;
         }
 
-        if (IsCostLimitReached(metrics))
-        {
-            return Reason.CostLimit;
-        }
-
         var visible = VisibleTools();
 
         var budget = Math.Min(interaction.Capabilities.Window, session.Limits.Context);
@@ -122,18 +112,6 @@ internal sealed class ExecutionLoop(SessionCheckpoint session, SessionEvents eve
             return Reason.ContextLimit;
         }
 
-        var remaining = session.Limits.Tokens - metrics.InputTokens - metrics.OutputTokens - frame.Tokens;
-
-        if (remaining <= 0)
-        {
-            return Reason.TokenLimit;
-        }
-
-        var input = frame.Input with
-        {
-            MaxOutput = Math.Min(remaining, frame.Input.MaxOutput)
-        };
-
         metrics = metrics with
         {
             PeakContext = Math.Max(metrics.PeakContext, frame.Tokens),
@@ -141,16 +119,11 @@ internal sealed class ExecutionLoop(SessionCheckpoint session, SessionEvents eve
             Turns = metrics.Turns + 1
         };
 
-        var response = await interaction.ReadModel(input, metrics, frame.Tokens);
+        var response = await interaction.ReadModel(frame.Input, metrics, frame.Tokens);
 
-        if (session.Current.Metrics.InputTokens + session.Current.Metrics.OutputTokens > session.Limits.Tokens)
+        if (response.Error is Exception error)
         {
-            return Reason.TokenLimit;
-        }
-
-        if (session.Current.Metrics.Cost > session.Limits.Cost)
-        {
-            return Reason.CostLimit;
+            await events.Emit("model_error", ModelFailure.Describe(error));
         }
 
         if (response.Failure is Reason failure)
@@ -167,26 +140,9 @@ internal sealed class ExecutionLoop(SessionCheckpoint session, SessionEvents eve
     {
         session.RequestedCursor = session.Current.Plan?.Cursor ?? 0;
 
-        var visible = registry.Tools.Where(t => t.Initial || session.Current.Discovered.Contains(t.Name)).ToImmutableArray();
-
-        if (session.Current.Plan != null)
-        {
-            visible = PlanTool.Visible(session.Current.Plan, visible);
-        }
+        var visible = SessionTools.Visible(session.Current, registry);
 
         return visible;
-    }
-
-    private bool IsCostLimitReached(Metrics metrics)
-    {
-        if (session.Limits.Cost == null)
-        {
-            return false;
-        }
-
-        var reached = metrics.Cost >= session.Limits.Cost || interaction.Capabilities.InputPerMillion == null || interaction.Capabilities.OutputPerMillion == null;
-
-        return reached;
     }
 
     private async Task<Reason?> HandleResponse(ModelResponse response, ImmutableArray<Tool> visible, int budget)

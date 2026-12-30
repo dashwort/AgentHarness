@@ -15,7 +15,7 @@ public class RuntimeGuidanceTests
             Plan = TaskPlans.Create()
         };
 
-        Tool[] tools = [new(BuiltinToolNames.ReadFile, "Read"), new(BuiltinToolNames.SearchContent, "Search")];
+        Tool[] tools = [Registered(BuiltinToolNames.ReadFile, ToolPurpose.Read), Registered(BuiltinToolNames.SearchContent, ToolPurpose.Search)];
 
         var prompt = new ContextManager(new JsonModelProtocol()).Build(state, [.. tools], 8192).Input.Messages[0].Text;
 
@@ -36,7 +36,7 @@ public class RuntimeGuidanceTests
     {
         var state = new State(new("probe", "Create a file and read both inputs."), "workspace", "model", [], [], new());
 
-        Tool[] tools = [new(BuiltinToolNames.ReadFile, "Read"), new(BuiltinToolNames.WriteFile, "Create")];
+        Tool[] tools = [Registered(BuiltinToolNames.ReadFile, ToolPurpose.Read), Registered(BuiltinToolNames.WriteFile, ToolPurpose.Create)];
 
         var system = new ContextManager(new JsonModelProtocol()).Build(state, [.. tools], 8192).Input.Messages[0].Text;
 
@@ -47,6 +47,16 @@ public class RuntimeGuidanceTests
         Assert.Contains("operation order", system);
 
         Assert.Contains("before replying", system);
+    }
+
+    private static Tool Registered(string name, ToolPurpose purpose)
+    {
+        var tool = new Tool(name, name)
+        {
+            Registration = new(Purpose: purpose)
+        };
+
+        return tool;
     }
 
     [Fact]

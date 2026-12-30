@@ -1,0 +1,15 @@
+{
+  "id": "sample",
+  "stop": "Completed",
+  "outcome": "Answered",
+  "answer": "Blue",
+  "metrics": {
+    "turns": 1,
+    "actions": 0,
+    "inputTokens": 21,
+    "outputTokens": 1,
+    "modelCalls": 1
+  },
+  "outstanding": [],
+  "guidance": null
+}

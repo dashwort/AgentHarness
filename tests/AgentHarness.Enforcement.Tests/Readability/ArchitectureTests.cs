@@ -18,6 +18,40 @@ public class ArchitectureTests
         Assert.Contains(await Analyze(source), diagnostic => diagnostic.Id == rule);
     }
 
+    [Theory]
+    [InlineData("class Bad { State Edit(State value) => value with { Stop = 3 }; }", true)]
+    [InlineData("class Reader { int Read(State value) => value.Stop; }", false)]
+    public async Task DetectsUnauthorizedStateReplacement(string body, bool invalid)
+    {
+        var state = CSharpSyntaxTree.ParseText("namespace AgentHarness.Domain; public record State(int Stop);");
+
+        var code = CSharpSyntaxTree.ParseText("using AgentHarness.Domain; " + body);
+
+        var result = await AnalyzeTrees("AgentHarness.Application", state, code);
+
+        Assert.Equal(invalid, result.Any(d => d.Id == "ARH001"));
+    }
+
+    [Theory]
+    [InlineData("name == BuiltinToolNames.ReadFile", true)]
+    [InlineData("name is \"read_file\"", true)]
+    [InlineData("role == Role.Read", false)]
+    public async Task RequiresCapabilityBasedPolicy(string expression, bool invalid)
+    {
+        var contract = CSharpSyntaxTree.ParseText("""
+            namespace AgentHarness.Domain;
+            public static class BuiltinToolNames { public const string ReadFile = "read_file"; }
+            public enum Role { Read, Write }
+            """);
+
+        var code = CSharpSyntaxTree.ParseText("using AgentHarness.Domain; namespace AgentHarness.Application; " +
+            "class Policy { bool CanBatch(string name, Role role) => " + expression + "; }");
+
+        var result = await AnalyzeTrees("AgentHarness.Application", contract, code);
+
+        Assert.Equal(invalid, result.Any(d => d.Id == "ARH002"));
+    }
+
     [Fact]
     public async Task RejectsOutboundImplementationInsideCore()
     {
@@ -69,6 +103,8 @@ public class ArchitectureTests
         var compilation = CSharpCompilation.Create(assembly, trees,
             [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
 
         var analyzer = new ArchitectureAnalyzer();
 

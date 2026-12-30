@@ -9,6 +9,7 @@ internal sealed class ModelStream(IModelProtocol protocol, bool textTools)
     private readonly StringBuilder _text = new();
 
     private readonly List<Call> _calls = [];
+    private ModelFinish? _finish;
 
     internal int? Prompt
     {
@@ -28,6 +29,11 @@ internal sealed class ModelStream(IModelProtocol protocol, bool textTools)
     internal void Append(Delta delta, int maximum)
     {
         Received = true;
+
+        if (_finish is not (ModelFinish.Length or ModelFinish.Refusal or ModelFinish.Interrupted))
+        {
+            _finish = delta.Finish ?? _finish;
+        }
 
         textTools |= delta.TextTools;
 
@@ -65,8 +71,38 @@ internal sealed class ModelStream(IModelProtocol protocol, bool textTools)
         return estimate;
     }
 
+    private Reason? Termination()
+    {
+        Reason? failure = _finish switch
+        {
+            ModelFinish.Length => Reason.OutputLimit,
+            ModelFinish.Refusal => Reason.ModelRefusal,
+            ModelFinish.Interrupted => Reason.ModelInterrupted,
+            ModelFinish.ToolCalls when _calls.Count == 0 => Reason.ModelInterrupted,
+            _ => null
+        };
+
+        return failure;
+    }
+
     internal ModelResponse Complete(string objective)
     {
+        if (_finish == ModelFinish.TextFallback)
+        {
+            var fallback = new ModelResponse("", [], TextFallback: true);
+
+            return fallback;
+        }
+
+        var stop = Termination();
+
+        if (stop != null)
+        {
+            var incomplete = new ModelResponse("", [], stop);
+
+            return incomplete;
+        }
+
         var text = _text.ToString();
 
         if (textTools && _calls.Count == 0 && protocol.ParseCall(text) is Call parsed)

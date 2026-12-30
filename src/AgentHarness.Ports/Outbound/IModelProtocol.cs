@@ -8,6 +8,9 @@ public interface IModelProtocol
     /// <summary>Formats a value for inclusion in context or an execution record.</summary>
     string Encode<T>(T value);
 
+    /// <summary>Creates a stable comparison key independent of provider identity or object property order.</summary>
+    string ActionKey(Call call);
+
     /// <summary>Recognizes a tool request from a text-only response.</summary>
     Call? ParseCall(string text);
 

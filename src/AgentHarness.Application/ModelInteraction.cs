@@ -8,179 +8,191 @@ internal sealed class ModelInteraction(SessionCheckpoint session, IModelProvider
 {
     internal Capabilities Capabilities => model.Capabilities;
 
-    private Metrics CountUsage(Metrics metrics, int inputCount, int outputCount)
-    {
-        var updated = metrics with
-        {
-            InputTokens = metrics.InputTokens + inputCount,
-            OutputTokens = metrics.OutputTokens + outputCount,
-            Cost = (metrics.Cost ?? 0) +
-                (inputCount * model.Capabilities.InputPerMillion + outputCount * model.Capabilities.OutputPerMillion) / 1_000_000
-        };
-
-        return updated;
-    }
-
     internal async Task<ModelResponse> ReadModel(ModelInput input, Metrics metrics, int frameTokens)
     {
-        for (int attempt = 0; ; attempt++)
+        int retries = 0;
+
+        bool retry = false;
+
+        while (true)
         {
-            await events.Emit("model");
+            var budget = new AttemptBudget(session.Limits, model.Capabilities, frameTokens);
 
-            try
+            var admission = budget.Admit(metrics, input.MaxOutput);
+
+            if (admission.Stop != null)
             {
-                var response = await ReadAttempt(input, metrics, frameTokens);
+                var denied = new ModelResponse("", [], admission.Stop);
 
+                return denied;
+            }
+
+            var request = input with
+            {
+                MaxOutput = admission.Output,
+                SingleAttempt = true
+            };
+
+            var response = await ReadAttempt(request, metrics, budget, retry);
+
+            retry = response.Error != null && CanRetry(retries, response.Error);
+
+            if (!retry && !response.TextFallback)
+            {
                 return response;
             }
-            catch (Exception error) when (!session.Token.IsCancellationRequested && error is not OperationCanceledException)
+
+            if (retry)
             {
-                var retry = await HandleModelError(session.Current.Metrics, attempt, error, frameTokens);
-
-                metrics = retry.Metrics;
-
-                if (retry.Failure != null)
-                {
-                    var failed = new ModelResponse("", [], retry.Failure);
-
-                    return failed;
-                }
-
-                int remaining = session.Limits.Tokens - metrics.InputTokens - metrics.OutputTokens - frameTokens;
-
-                input = input with
-                {
-                    MaxOutput = Math.Min(input.MaxOutput, remaining)
-                };
+                await DelayRetry(retries++, response.Error!);
             }
+            else
+            {
+                input = Fallback(request, metrics);
+            }
+
+            metrics = session.Current.Metrics;
         }
     }
 
-    private async Task<ModelResponse> ReadAttempt(ModelInput input, Metrics metrics, int frameTokens)
+    private ModelInput Fallback(ModelInput input, Metrics previous)
     {
-        var stream = new ModelStream(protocol, !model.Capabilities.Structured);
+        if (input.TextTools)
+        {
+            throw new InvalidOperationException("Only one text fallback is allowed.");
+        }
+
+        int used = session.Current.Metrics.OutputTokens - previous.OutputTokens;
+
+        var next = input with
+        {
+            TextTools = true,
+            MaxOutput = input.MaxOutput - used
+        };
+
+        return next;
+    }
+
+    private async Task<ModelResponse> ReadAttempt(ModelInput request, Metrics usage, AttemptBudget budget, bool retry)
+    {
+        session.Token.ThrowIfCancellationRequested();
+
+        if (retry)
+        {
+            usage = usage with
+            {
+                Retries = usage.Retries + 1
+            };
+        }
+
+        var reserved = budget.Reserve(usage, request.MaxOutput);
+
+        session.Apply(new UsageReserved(reserved));
+
+        await session.SaveAsync(session.Token);
+
+        await events.Emit("model");
+
+        var stream = new ModelStream(protocol, request.TextTools || !model.Capabilities.Structured);
 
         long start = Stopwatch.GetTimestamp();
 
-        metrics = metrics with
-        {
-            ModelCalls = metrics.ModelCalls + 1
-        };
+        ModelResponse? response = null;
 
         try
         {
-            await ReadDeltas(input, stream);
-
-            var response = stream.Complete(session.Current.Request.Objective);
-
-            return response;
+            response = await Generate(request, stream);
         }
         finally
         {
-            if (stream.Received)
+            bool interrupted = response == null || response.Error != null || response.Failure == Reason.ModelInterrupted;
+
+            var metrics = Settle(budget, usage, request.MaxOutput, stream, interrupted);
+
+            await ReportUsage(metrics, start, stream, response?.Error);
+        }
+
+        if (budget.Overrun(session.Current.Metrics, stream.Generated, request.MaxOutput) is Reason reason)
+        {
+            var overrun = new ModelResponse("", [], reason);
+
+            return overrun;
+        }
+
+        return response;
+    }
+
+    private async Task<ModelResponse> Generate(ModelInput request, ModelStream stream)
+    {
+        try
+        {
+            await ReadDeltas(request, stream);
+
+            var response = stream.Complete(session.Current.Request.Objective);
+
+            if (request.TextTools && response.TextFallback)
             {
-                metrics = CountUsage(metrics, stream.Prompt ?? frameTokens, stream.OutputTokens());
+                throw new InvalidDataException("Repeated fallback request.");
             }
 
-            session.Current = session.Current with
-            {
-                Metrics = AddExternalTime(metrics, start)
-            };
-
-            await events.Observe(new(session.Current.Request.Id, "usage")
-            {
-                Metrics = session.Current.Metrics,
-                ReportedInput = stream.Prompt,
-                ReportedOutput = stream.Generated
-            });
+            return response;
         }
-    }
-
-    private static Metrics AddExternalTime(Metrics metrics, long start)
-    {
-        long elapsedTicks = Stopwatch.GetElapsedTime(start).Ticks;
-
-        var updated = metrics with
+        catch (Exception error) when (!session.Token.IsCancellationRequested && error is not OperationCanceledException)
         {
-            ExternalTicks = metrics.ExternalTicks + elapsedTicks
-        };
-
-        return updated;
-    }
-
-    private async Task<(Metrics Metrics, Reason? Failure)> HandleModelError(
-        Metrics metrics, int attempt, Exception error, int frameTokens)
-    {
-        metrics = metrics with
-        {
-            ModelErrors = metrics.ModelErrors + 1
-        };
-
-        session.Current = session.Current with
-        {
-            Metrics = metrics
-        };
-
-        if (CannotRetry(attempt, error))
-        {
-            await events.Emit("model_error", ModelFailure.Describe(error));
-
-            var failed = (metrics, (Reason?)Reason.ModelError);
+            var failed = new ModelResponse("", [], Reason.ModelError, Error: error);
 
             return failed;
         }
+    }
 
-        Reason? limit = RetryLimit(metrics, frameTokens);
+    private static Metrics Settle(AttemptBudget budget, Metrics usage, int maximum, ModelStream stream, bool interrupted)
+    {
+        int estimate = stream.OutputTokens();
 
-        if (limit != null)
+        if (interrupted)
         {
-            var limited = (metrics, limit);
-
-            return limited;
+            estimate = Math.Max(maximum, estimate);
         }
 
-        metrics = metrics with
+        var metrics = budget.Settle(usage, stream.Prompt, stream.Generated, estimate, interrupted);
+
+        return metrics;
+    }
+
+    private async Task ReportUsage(Metrics metrics, long start, ModelStream stream, Exception? error)
+    {
+        var updated = metrics with
         {
-            Retries = metrics.Retries + 1
+            ModelErrors = metrics.ModelErrors + (error == null ? 0 : 1),
+            ExternalTicks = metrics.ExternalTicks + Stopwatch.GetElapsedTime(start).Ticks
         };
 
+        session.Apply(new UsageReported(updated));
+
+        await session.SaveAsync(CancellationToken.None);
+
+        await events.Observe(new(session.Current.Request.Id, "usage")
+        {
+            Metrics = session.Current.Metrics,
+            ReportedInput = stream.Prompt,
+            ReportedOutput = stream.Generated
+        });
+    }
+
+    private async Task DelayRetry(int attempt, Exception error)
+    {
         await events.Emit("retry", error.GetType().Name);
 
         await Task.Delay(100 << Math.Min(attempt, 5), session.Token);
-
-        var retry = (metrics, (Reason?)null);
-
-        return retry;
     }
 
-    private Reason? RetryLimit(Metrics metrics, int frameTokens)
+    private bool CanRetry(int attempt, Exception error)
     {
-        int remaining = session.Limits.Tokens - metrics.InputTokens - metrics.OutputTokens - frameTokens;
-
-        if (remaining <= 0)
-        {
-            return Reason.TokenLimit;
-        }
-
-        decimal? nextCost = (metrics.Cost ?? 0) + frameTokens * model.Capabilities.InputPerMillion / 1_000_000;
-
-        if (nextCost >= session.Limits.Cost)
-        {
-            return Reason.CostLimit;
-        }
-
-        return null;
-    }
-
-    private bool CannotRetry(int attempt, Exception error)
-    {
-        var exhausted = attempt >= session.Limits.Retries;
-
         var transient = error is HttpRequestException or IOException or TimeoutException;
 
-        var cannotRetry = exhausted || !transient;
+        var retry = attempt < session.Limits.Retries && transient;
 
-        return cannotRetry;
+        return retry;
     }
 
     private async Task ReadDeltas(ModelInput input, ModelStream stream)

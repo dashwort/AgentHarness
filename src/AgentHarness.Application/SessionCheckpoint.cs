@@ -3,9 +3,22 @@ using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Application;
 
-internal sealed class SessionCheckpoint(State initial, ISessionStore store)
+internal sealed class SessionCheckpoint(State initial, ISessionStore store, ISessionResources? resources = null)
 {
-    internal State Current { get; set; } = initial;
+    internal State Current { get; private set; } = initial;
+
+    internal void Apply(SessionFact fact)
+    {
+        if (fact is ActionObserved result)
+        {
+            fact = result with
+            {
+                Snapshot = resources?.Snapshot
+            };
+        }
+
+        Current = SessionTransitions.Apply(Current, fact);
+    }
 
     internal Limits Limits { get; } = initial.Request.Limits ?? new();
 

@@ -1,0 +1,20 @@
+[
+  {
+    "mode": "ReadOnly",
+    "filesystem": true,
+    "commandsEnabled": false,
+    "reviewFiles": false
+  },
+  {
+    "mode": "Project",
+    "filesystem": true,
+    "commandsEnabled": true,
+    "reviewFiles": true
+  },
+  {
+    "mode": "FullAccess",
+    "filesystem": true,
+    "commandsEnabled": true,
+    "reviewFiles": false
+  }
+]

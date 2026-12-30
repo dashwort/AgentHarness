@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using AgentHarness.Adapters.Security;
 
 namespace AgentHarness.Adapters.SessionStorage;
 
@@ -8,12 +9,22 @@ public sealed class SessionExtensions : AgentHarness.Ports.Outbound.ISessionReso
 {
     private readonly string _manifest;
 
+    private readonly string _versions;
+
+    /// <inheritdoc/>
+    public string? Snapshot
+    {
+        get; private set;
+    }
+
     /// <summary>Describes a session's extensions without accessing their contents.</summary>
     public SessionExtensions(string sessionFolder)
     {
         Root = Path.Combine(sessionFolder, "extensions");
 
         _manifest = Path.Combine(sessionFolder, "extensions.sha256");
+
+        _versions = Path.Combine(sessionFolder, "snapshots");
     }
 
     /// <summary>Opens a new or resumed standalone extension directory.</summary>
@@ -46,10 +57,12 @@ public sealed class SessionExtensions : AgentHarness.Ports.Outbound.ISessionReso
 
         if (resume)
         {
-            if (!Directory.Exists(Root) || !File.Exists(_manifest) || File.ReadAllText(_manifest) != Fingerprint())
+            if (!Directory.Exists(Root) || !File.Exists(_manifest) || File.ReadAllText(_manifest) != Fingerprint(Root))
             {
                 throw new InvalidDataException("Session extensions are missing or changed.");
             }
+
+            Snapshot = File.ReadAllText(_manifest);
 
             return;
         }
@@ -72,6 +85,15 @@ public sealed class SessionExtensions : AgentHarness.Ports.Outbound.ISessionReso
     /// <summary>Records the current extension contents.</summary>
     public void Checkpoint()
     {
+        string version = Fingerprint(Root);
+
+        var target = RecordSnapshot(version);
+
+        if (Fingerprint(target) != version)
+        {
+            throw new InvalidDataException("Failed to stage private files.");
+        }
+
         string temp = _manifest + "." + Guid.NewGuid().ToString("N") + ".tmp";
 
         try
@@ -79,14 +101,106 @@ public sealed class SessionExtensions : AgentHarness.Ports.Outbound.ISessionReso
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var writer = new StreamWriter(stream))
             {
-                writer.Write(Fingerprint());
+                writer.Write(version);
             }
 
             File.Move(temp, _manifest, true);
+
+            Snapshot = version;
         }
         finally
         {
             File.Delete(temp);
+        }
+    }
+
+    /// <inheritdoc/>
+    public void Restore(string? version, bool repair)
+    {
+        if (version == null || version.Length != 64 || !version.All(char.IsAsciiHexDigit))
+        {
+            throw new InvalidDataException("Missing extension snapshot.");
+        }
+
+        string source = Paths.Inside(Paths.CanonicalRoot(_versions), version);
+
+        if (!Directory.Exists(source) || Fingerprint(source) != version)
+        {
+            throw new InvalidDataException("Invalid extension snapshot.");
+        }
+
+        if (repair)
+        {
+            RestoreCopy(source);
+        }
+
+        Open(true);
+
+        if (Snapshot != version)
+        {
+            throw new InvalidDataException("Private files are not the committed snapshot. Review and repair the session.");
+        }
+    }
+
+    private string RecordSnapshot(string version)
+    {
+        var snapshots = Directory.CreateDirectory(Paths.CanonicalRoot(_versions));
+
+        string target = Paths.Inside(snapshots.FullName, version);
+
+        if (!Directory.Exists(target))
+        {
+            var stage = snapshots.CreateSubdirectory(Guid.NewGuid().ToString("N"));
+
+            CopyTree(Root, stage.FullName);
+
+            if (Fingerprint(stage.FullName) != version)
+            {
+                throw new InvalidDataException("Private files changed during staging.");
+            }
+
+            Directory.Move(stage.FullName, target);
+        }
+
+        return target;
+    }
+
+    private void RestoreCopy(string source)
+    {
+        string folder = Paths.CanonicalRoot(Path.GetDirectoryName(Root)!);
+
+        string staged = Paths.Inside(folder, "snapshots/restore-" + Guid.NewGuid().ToString("N"));
+
+        CopyTree(source, staged);
+
+        if (Directory.Exists(Root))
+        {
+            string backup = Paths.Inside(folder, "snapshots/orphan-" + Guid.NewGuid().ToString("N"));
+
+            Directory.Move(Paths.CanonicalRoot(Root), backup);
+        }
+
+        Directory.Move(staged, Root);
+
+        Checkpoint();
+    }
+
+    private static void CopyTree(string source, string target)
+    {
+        Directory.CreateDirectory(target);
+
+        foreach (var entry in Paths.Entries(source, source))
+        {
+            var destination = Paths.Inside(target, Path.GetFileName(entry));
+
+            if (Directory.Exists(entry))
+            {
+                CopyTree(entry, destination);
+            }
+            else
+            {
+                File.Copy(entry, destination);
+            }
         }
     }
 
@@ -100,29 +214,34 @@ public sealed class SessionExtensions : AgentHarness.Ports.Outbound.ISessionReso
             Directory.Delete(Root, !link);
         }
 
+        if (Directory.Exists(_versions))
+        {
+            Directory.Delete(Paths.CanonicalRoot(_versions), true);
+        }
+
         if (File.Exists(_manifest))
         {
             File.Delete(_manifest);
         }
     }
 
-    private string Fingerprint()
+    private static string Fingerprint(string root)
     {
-        if (File.GetAttributes(Root).HasFlag(FileAttributes.ReparsePoint))
+        if (File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint))
         {
             throw new UnauthorizedAccessException("Extension directory cannot be a link.");
         }
 
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
-        AddDirectory(hash, Root);
+        AddDirectory(hash, root, root);
 
         string fingerprint = Convert.ToHexString(hash.GetHashAndReset());
 
         return fingerprint;
     }
 
-    private void AddDirectory(IncrementalHash hash, string directory)
+    private static void AddDirectory(IncrementalHash hash, string root, string directory)
     {
         foreach (var entry in Directory.EnumerateFileSystemEntries(directory).Order(StringComparer.Ordinal))
         {
@@ -131,11 +250,11 @@ public sealed class SessionExtensions : AgentHarness.Ports.Outbound.ISessionReso
                 throw new UnauthorizedAccessException("Extension links are restricted.");
             }
 
-            hash.AppendData(Encoding.UTF8.GetBytes(Path.GetRelativePath(Root, entry) + "\0"));
+            hash.AppendData(Encoding.UTF8.GetBytes(Path.GetRelativePath(root, entry) + "\0"));
 
             if (Directory.Exists(entry))
             {
-                AddDirectory(hash, entry);
+                AddDirectory(hash, root, entry);
             }
             else
             {

@@ -71,6 +71,35 @@ public class ReplayToolTests : IDisposable
         Assert.Contains(file, (await two.ExecuteAsync(retrieve, default)).Text);
     }
 
+    [Fact]
+    public async Task HostedPreviewAndRetrievalRespectSessionPageSize()
+    {
+        var workspace = _temp.CreateSubdirectory("hosted").FullName;
+
+        var limits = new ToolBudget(new Limits());
+
+        var storage = new OutputStore { Budget = limits };
+
+        var tools = new Toolbox(workspace, new Skills([]), new Policy(workspace, new(Profile.Project)), output: storage);
+
+        limits.Bind(new(ToolChars: 100));
+
+        File.WriteAllText(Path.Combine(workspace, "file"), "result" + new string('a', 500));
+
+        var found = await tools.ExecuteAsync(new(BuiltinToolNames.SearchContent, """{"query":"result"}"""), default);
+
+        Assert.NotNull(found.Reference);
+
+        var call = new Call(BuiltinToolNames.GetOutput, Wire.Encode(new
+        {
+            id = found.Reference
+        }));
+
+        var page = await tools.ExecuteAsync(call, default);
+
+        Assert.Equal(100, page.Text.Length);
+    }
+
     public void Dispose()
     {
         _temp.Delete(true);

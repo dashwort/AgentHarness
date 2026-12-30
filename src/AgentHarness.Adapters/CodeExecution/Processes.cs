@@ -135,7 +135,10 @@ public static class Processes
         }
         catch (System.ComponentModel.Win32Exception error)
         {
-            Output startFailure = new(error.Message, true, Stderr: error.Message);
+            Output startFailure = new(error.Message, OutputKind.Failure)
+            {
+                Stderr = error.Message
+            };
 
             return startFailure;
         }
@@ -190,14 +193,23 @@ public static class Processes
 
         if (token.IsCancellationRequested)
         {
-            Output timeout = new("Process timed out.", true, Stdout: output.Text, Stderr: errors.Text,
-                TimedOut: true, Truncated: output.Truncated || errors.Truncated);
+            Output timeout = new("Process timed out.", OutputKind.Uncertain, TimedOut: true, Truncated: output.Truncated || errors.Truncated)
+            {
+                Stdout = output.Text,
+                Stderr = errors.Text
+            };
 
             return timeout;
         }
 
-        Output processOutput = new(output.Text + errors.Text, process.ExitCode != 0, ExitCode: process.ExitCode,
-            Stdout: output.Text, Stderr: errors.Text, Truncated: output.Truncated || errors.Truncated);
+        var kind = process.ExitCode == 0 ? OutputKind.Success : OutputKind.Failure;
+
+        Output processOutput = new(output.Text + errors.Text, kind, ExitCode: process.ExitCode,
+            Truncated: output.Truncated || errors.Truncated)
+        {
+            Stdout = output.Text,
+            Stderr = errors.Text
+        };
 
         return processOutput;
     }

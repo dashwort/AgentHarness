@@ -1,0 +1,49 @@
+{
+  "name": "sample",
+  "suite": "core",
+  "model": "offline",
+  "revision": "fixture",
+  "taskVersion": "5",
+  "created": "2026-01-01T00:00:00+00:00",
+  "limits": {},
+  "rows": [
+    {
+      "id": "sample",
+      "group": "direct",
+      "repeat": 1,
+      "session": "sample-1",
+      "passed": true,
+      "firstPass": true,
+      "durationMs": 2,
+      "overheadMs": 1,
+      "metrics": {
+        "turns": 1,
+        "actions": 0,
+        "inputTokens": 21,
+        "outputTokens": 1,
+        "modelCalls": 1
+      },
+      "breaches": 0,
+      "prompts": 0,
+      "error": null,
+      "initialTokens": 21,
+      "stop": "Completed",
+      "checks": {
+        "outcome": true,
+        "exactFormat": true,
+        "toolUse": true,
+        "workspaceClean": true,
+        "referenceTool": false
+      }
+    }
+  ],
+  "configuration": {
+    "scripted": true,
+    "provider": "Fixture",
+    "fingerprint": "synthetic",
+    "capabilities": {
+      "model": "offline"
+    }
+  },
+  "runId": "00000000000000000000000000000001"
+}

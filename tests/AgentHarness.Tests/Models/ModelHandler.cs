@@ -37,6 +37,8 @@ class ModelHandler(bool ollama) : HttpMessageHandler
 
                 data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a\"}"}}]}}]}
 
+                data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+
                 data: {"choices":[],"usage":{"completion_tokens":2}}
 
                 data: [DONE]

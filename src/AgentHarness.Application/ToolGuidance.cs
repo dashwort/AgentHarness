@@ -1,0 +1,64 @@
+using AgentHarness.Domain;
+using System.Collections.Immutable;
+
+namespace AgentHarness.Application;
+
+internal static class ToolGuidance
+{
+    internal static string CapabilitiesFor(ImmutableArray<Tool> tools)
+    {
+        var registered = tools.Where(t => t.Name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')).ToArray();
+
+        string message = "\nAvailable this step: " + string.Join(", ", registered.Select(t => t.Name)) + ".";
+
+        message += Guidance(registered);
+
+        message += " If blocked, stop repeating the action. Report what succeeded, the restriction and what remains.";
+
+        return message;
+    }
+
+    private static string Guidance(Tool[] tools)
+    {
+        string guide = " Use one tool at a time.";
+
+        var reader = tools.FirstOrDefault(t => t.Registration.Purpose == ToolPurpose.Read);
+
+        if (reader != null)
+        {
+            guide = $" Read every input with {reader.Name} at the requested step. Follow references to their targets.";
+
+            if (reader.Registration.IndependentRead)
+            {
+                guide += $" Group independent {reader.Name} calls.";
+            }
+        }
+
+        if (tools.FirstOrDefault(t => t.Registration.Purpose == ToolPurpose.Search) is Tool search)
+        {
+            guide += $" Use {search.Name} for text or symbol lookup. Omit path to search the project.";
+
+            if (reader != null)
+            {
+                guide += $" Use {reader.Name} to read the matching file. Avoid searching each test name separately.";
+            }
+        }
+
+        if (tools.FirstOrDefault(t => t.Registration.Purpose == ToolPurpose.Create) is Tool create)
+        {
+            guide += $" Use {create.Name} only to create a new file.";
+        }
+
+        if (tools.FirstOrDefault(t => t.Registration.Purpose == ToolPurpose.Edit) is Tool edit)
+        {
+            guide += $" Use {edit.Name} to replace one exact match. Read the file again if the match fails.";
+        }
+
+        if (tools.FirstOrDefault(t => t.Registration.Purpose == ToolPurpose.Discover) is Tool discover)
+        {
+            guide += $" Use {discover.Name} for optional tools.";
+        }
+
+        return guide;
+    }
+}

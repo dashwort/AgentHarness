@@ -1,15 +1,65 @@
+using System.Collections.Immutable;
+
 namespace AgentHarness.Domain;
 
 /// <summary>Applies explicit recovery decisions without replaying uncertain effects.</summary>
 public static class SessionRecovery
 {
-    /// <summary>Validates and records a single decision against the latest checkpoint.</summary>
-    public static State Apply(State state, RecoveryDecision decision, ToolEffect effect, DateTimeOffset observedAt)
+    internal static ImmutableArray<RecoveryAction> Allowed(State state)
     {
+        if (state.Stop is Reason.Completed or Reason.Abandoned)
+        {
+            var none = ImmutableArray<RecoveryAction>.Empty;
+
+            return none;
+        }
+
+        var actions = new List<RecoveryAction> { RecoveryAction.Abandon };
+
+        if (state.ExtensionSnapshot != null)
+        {
+            actions.Add(RecoveryAction.Repair);
+        }
+
+        if (state.PendingOperation != null)
+        {
+            actions.Add(RecoveryAction.Reconcile);
+
+            if (state.PendingOperation.Effect == ToolEffect.Inspect)
+            {
+                actions.Add(RecoveryAction.Retry);
+            }
+        }
+        else if (state.Stop is Reason.PlanBlocked or Reason.ActionDenied)
+        {
+            actions.Add(RecoveryAction.Unblock);
+        }
+        else
+        {
+            actions.Add(RecoveryAction.Extend);
+        }
+
+        var choices = actions.ToImmutableArray();
+
+        return choices;
+    }
+
+    /// <summary>Validates and records a single decision against the latest checkpoint.</summary>
+    internal static State Apply(State state, RecoveryDecision decision, DateTimeOffset observedAt)
+    {
+        if (WasApplied(state, decision))
+        {
+            return state;
+        }
+
         if (state.Stop is Reason.Completed or Reason.Abandoned)
         {
             throw new InvalidOperationException("This session is closed.");
         }
+
+        ValidateTarget(state, decision);
+
+        var effect = state.PendingOperation?.Effect ?? ToolEffect.Unknown;
 
         var request = Extend(state.Request, decision);
 
@@ -19,17 +69,59 @@ public static class SessionRecovery
             RecoveryAction.Unblock => Unblock(state, decision),
             RecoveryAction.Retry when effect == ToolEffect.Inspect => Resolve(state, "Retry inspection", observedAt, effect),
             RecoveryAction.Reconcile => Reconcile(state, decision, observedAt, effect),
-            RecoveryAction.Abandon => state with { Stop = Reason.Abandoned, Pending = null, Outcome = TaskOutcome.Partial },
+            RecoveryAction.Repair when state.ExtensionSnapshot != null => state,
+            RecoveryAction.Abandon => state with { Stop = Reason.Abandoned, Pending = null, PendingOperation = null, Outcome = TaskOutcome.Partial },
             _ => throw new InvalidOperationException("The recovery decision does not match this session.")
         };
 
         var result = updated with
         {
+            Revision = checked(state.Revision + 1),
             Request = request,
             Recoveries = state.Recoveries.Add(decision)
         };
 
         return result;
+    }
+
+    /// <summary>Returns true for an exact duplicate. A reused decision ID with different content is an error.</summary>
+    public static bool WasApplied(State state, RecoveryDecision decision)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(decision.DecisionId);
+
+        var previous = state.Recoveries.FirstOrDefault(item => item.DecisionId == decision.DecisionId);
+
+        if (previous != null && previous != decision)
+        {
+            throw new InvalidOperationException("Decision ID already used.");
+        }
+
+        bool duplicate = previous != null;
+
+        return duplicate;
+    }
+
+    private static void ValidateTarget(State state, RecoveryDecision decision)
+    {
+        if (decision.ExpectedRevision != state.Revision || decision.OperationId != state.PendingOperation?.Id)
+        {
+            throw new InvalidOperationException("The session changed. Inspect its current revision and pending operation.");
+        }
+
+        if (state.Pending != null && state.PendingOperation == null)
+        {
+            throw new InvalidOperationException("Unidentified operation cannot be recovered.");
+        }
+
+        if (!state.AllowedRecovery.Contains(decision.Action))
+        {
+            throw new InvalidOperationException("Decision is not available for this checkpoint.");
+        }
+
+        if (decision.Action == RecoveryAction.Repair)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(decision.Explanation);
+        }
     }
 
     private static Request Extend(Request request, RecoveryDecision decision)
@@ -122,13 +214,23 @@ public static class SessionRecovery
 
         var impact = effect == ToolEffect.Inspect ? ToolEffect.Inspect : ToolEffect.Unknown;
 
-        var interrupted = new Evidence(metrics.Actions, call.Name, impact, null, ToolResultCode.Unknown, null, null, at);
+        var interrupted = new Evidence(metrics.Actions, call.Name, impact, null, ToolResultCode.Unknown, null, null, at)
+        {
+            OperationId = state.PendingOperation?.Id,
+            Invocation = call,
+            ProviderCallId = state.PendingOperation?.ProviderCallId,
+            Resource = state.PendingOperation?.Resource,
+            Capability = state.PendingOperation?.Capability ?? "Unknown",
+            Revision = checked(state.Revision + 1)
+        };
 
         var result = state with
         {
             Evidence = state.Evidence.Add(interrupted),
             Metrics = metrics,
             Pending = null,
+            PendingOperation = null,
+            PendingDetail = "",
             Stop = null,
             Repeated = 0,
             LastAction = null,

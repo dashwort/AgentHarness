@@ -37,6 +37,13 @@ public class ExtensionLeaseTests
 
             extensions.Checkpoint();
 
+            var staged = (await sessions.LoadAsync("retry", default))! with
+            {
+                ExtensionSnapshot = extensions.Snapshot
+            };
+
+            await sessions.SaveAsync(staged, default);
+
             await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(request));
 
             Assert.Equal("valid", File.ReadAllText(path));
@@ -101,6 +108,53 @@ public class ExtensionLeaseTests
             Assert.Equal(Reason.Completed, (await runner.ResumeAsync("session")).Stop);
 
             Assert.False(Directory.Exists(extensions.Root));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task BrokenSnapshotCannotCommitReconciliation()
+    {
+        var root = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            var sessions = new Sessions(root.FullName);
+
+            var extensions = new SessionExtensions(sessions.Folder("tx"));
+
+            var tools = new RunnerCounter { ThrowAfterEffect = true };
+
+            var protocol = new JsonModelProtocol();
+
+            var runner = new AgentRunner(new RunnerLoopModel(), tools, sessions, protocol, new ContextManager(protocol), extensions: extensions);
+
+            var pending = await runner.RunAsync(new("tx", "count"));
+
+            File.WriteAllText(Path.Combine(extensions.Root, "changed"), "orphan");
+
+            var decision = new RecoveryDecision(RecoveryAction.Reconcile, "checked").For(pending, "a");
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => runner.RecoverAsync("tx", decision));
+
+            var saved = await sessions.LoadAsync("tx", default);
+
+            Assert.NotNull(saved!.Pending);
+
+            Assert.Empty(saved.Recoveries);
+
+            Assert.NotNull(saved.ExtensionSnapshot);
+
+            var repair = new RecoveryDecision(RecoveryAction.Repair, "restore").For(saved, "repair");
+
+            var restored = await runner.RecoverAsync("tx", repair);
+
+            Assert.Equal(saved.PendingOperation, restored.PendingOperation);
+
+            Assert.False(File.Exists(Path.Combine(extensions.Root, "changed")));
         }
         finally
         {

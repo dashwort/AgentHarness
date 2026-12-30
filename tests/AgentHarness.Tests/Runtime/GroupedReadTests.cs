@@ -16,10 +16,11 @@ public class GroupedReadTests
             ? """
               data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read_file","arguments":"{\"path\":"}},{"index":1,"function":{"name":"read_file","arguments":"{\"path\":"}}]}}]}
               data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"\"b\"}"}},{"index":0,"function":{"arguments":"\"a\"}"}}]}}]}
+              data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
               data: [DONE]
               """
             : """
-              {"choices":[{"message":{"tool_calls":[{"id":"a","function":{"name":"read_file","arguments":"{\"path\":\"a\"}"}},{"id":"b","function":{"name":"read_file","arguments":"{\"path\":\"b\"}"}}]}}]}
+              {"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"id":"a","function":{"name":"read_file","arguments":"{\"path\":\"a\"}"}},{"id":"b","function":{"name":"read_file","arguments":"{\"path\":\"b\"}"}}]}}]}
               """;
 
         using var client = new HttpClient(new SequentialToolResponse(body));

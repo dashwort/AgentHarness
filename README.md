@@ -23,7 +23,7 @@ With DotNetStyle, AgentHarness, AgentHarness.Desktop and AgentHarness.Evaluation
 
 Start a task with `--check "dotnet test"` to require a successful result for that exact command. A normal reply needs no checklist. Work without requested checks is labelled Unverified. The CLI exits unsuccessfully when a required check is missing or fails.
 
-Use `resume ID` with the same workspace, model and permissions. Add budget with `--add-turns 5` or resolve a pending action with `--recover Reconcile --explanation "Inspected the output file"` after checking what happened.
+Use `resume ID` with the same workspace, model and permissions. Run `inspect ID` before changing a stopped run. Supply its revision, pending operation ID when present, and a unique decision ID. The [recovery guide](docs/lightweight-task-plans.md) covers budget increases, uncertain commands and safe copies of older sessions.
 
 See [planning and evidence](docs/lightweight-task-plans.md), [architecture boundaries](docs/architecture-boundaries.md) and [embedding the runtime](examples/embedding.md).
 

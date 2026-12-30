@@ -27,7 +27,7 @@ public class AdapterTests : IDisposable
         var tools = new Toolbox(_root, new Skills([]), policy);
 
         string[] expected = [BuiltinToolNames.ListDirectory, BuiltinToolNames.SearchContent, BuiltinToolNames.ReadFile,
-            BuiltinToolNames.WriteFile, BuiltinToolNames.EditFile];
+            BuiltinToolNames.WriteFile, BuiltinToolNames.EditFile, BuiltinToolNames.SearchTools];
 
         Assert.Equal(expected, tools.Tools.Where(t => t.Initial).Select(t => t.Name));
 
@@ -99,7 +99,33 @@ public class AdapterTests : IDisposable
 
         await Assert.ThrowsAsync<InvalidDataException>(() => sessions.LoadAsync("old", default).AsTask());
 
+        var replacement = new State(new("old", "new"), "", "", [], [], new());
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => sessions.SaveAsync(replacement, default).AsTask());
+
         Assert.Equal(obsolete, await File.ReadAllTextAsync(checkpoint));
+    }
+
+    [Fact]
+    public async Task NewStoreDoesNotAcceptUnversionedDataForExecution()
+    {
+        var sessions = new Sessions(_root);
+
+        var state = new State(new("past", "old"), "", "", [], [], new());
+
+        var file = Path.Combine(sessions.Folder("past"), "checkpoint.json");
+
+        string raw = AgentHarness.Protocol.Wire.Encode(new
+        {
+            format = "agentharness-run",
+            state
+        });
+
+        await File.WriteAllTextAsync(file, raw);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => sessions.LoadAsync("past", default).AsTask());
+
+        Assert.Equal(raw, await File.ReadAllTextAsync(file));
     }
 
     public void Dispose()

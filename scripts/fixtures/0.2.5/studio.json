@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "0123456789abcdef0123456789abcdef",
+  "title": "Synthetic sample",
+  "workspace": "sample",
+  "model": "offline",
+  "updated": "2026-01-01T00:00:00+00:00",
+  "revision": 1,
+  "messages": [
+    {
+      "role": 0,
+      "text": "Say Blue",
+      "activities": []
+    },
+    {
+      "role": 1,
+      "text": "Blue",
+      "status": "Completed",
+      "activities": []
+    }
+  ],
+  "options": {
+    "model": "offline",
+    "access": "ReadOnly"
+  }
+}
