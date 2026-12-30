@@ -45,7 +45,10 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
 
         if (used + historySize >= (long)budget * limits.CompactAt / 100)
         {
-            historyBudget = Math.Max(used, (int)((long)budget * limits.CompactTo / 100));
+            // Fixed instructions and tool schemas can already exceed the target.
+            int room = Math.Clamp(budget - used - 128, 0, 400);
+
+            historyBudget = Math.Max(used + room, (int)((long)budget * limits.CompactTo / 100));
         }
 
         historyStart = AddHistory(history, state.Plan, messages, historyStart, historyBudget, ref used);
@@ -256,7 +259,9 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
 
         int reserve = 0;
 
-        if (plan != null && history.Length > 2)
+        bool needsSummary = plan != null || budget - used <= 400;
+
+        if (history.Length > 2 && needsSummary)
         {
             reserve = Math.Min(800, (budget - used) / 3);
         }
@@ -286,14 +291,11 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
 
             if (size + used + reserve > budget)
             {
-                if (plan != null)
-                {
-                    int before = messages.Count;
+                int before = messages.Count;
 
-                    AddSummary(history, i, messages, historyStart, budget, ref used);
+                AddSummary(history, i, messages, historyStart, budget, ref used);
 
-                    historyStart += messages.Count - before;
-                }
+                historyStart += messages.Count - before;
 
                 break;
             }

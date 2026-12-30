@@ -7,6 +7,51 @@ namespace AgentHarness.Tests.Runtime;
 
 public class UntrustedContextTests
 {
+    [Fact]
+    public void SmallContextRetainsDistinctObservationsWithoutAPlan()
+    {
+        var manager = new ContextManager(new JsonModelProtocol());
+
+        var state = SessionTransitions.Start(new("small", "Compare file contents"), "", "", null);
+
+        var baseSize = manager.Build(state, [], 1800).Tokens;
+
+        Tool tool = new("inspect", new string('x', (1180 - baseSize) * 3));
+
+        var history = new List<Message>();
+
+        foreach (var path in new[] { "north", "south", "east" })
+        {
+            history.Add(new("assistant", Wire.Encode(new Call("inspect", Wire.Encode(new
+            {
+                path
+            })))));
+
+            history.Add(new("user", "inspect ok: marker-" + path)
+            {
+                Receipt = new("inspect", ToolResultCode.Success)
+            });
+        }
+
+        var frame = manager.Build(state with
+        {
+            History = [.. history]
+        }, [tool], 1800);
+
+        Assert.True(frame.Compacted);
+
+        Assert.DoesNotContain("marker-", frame.Input.Messages[0].Text);
+
+        foreach (var path in new[] { "north", "south", "east" })
+        {
+            Assert.Contains(frame.Input.Messages, m => m.Role == "user" && m.Text.Contains("marker-" + path));
+        }
+
+        Assert.True(frame.Input.MaxOutput >= 128);
+
+        Assert.True(frame.Tokens + frame.Input.MaxOutput <= 1800);
+    }
+
     [Theory]
     [InlineData(2048)]
     [InlineData(18000)]
