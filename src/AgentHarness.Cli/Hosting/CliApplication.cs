@@ -29,7 +29,7 @@ internal sealed class CliApplication(Dictionary<string, string> initialOptions, 
 
         var home = Path.GetFullPath(Get("state", Path.Combine(user, ".agentharness")));
 
-        if (words[0] is "inspect" or "migrate")
+        if (words[0] == "inspect")
         {
             await Inspect(home, token);
 
@@ -77,16 +77,7 @@ internal sealed class CliApplication(Dictionary<string, string> initialOptions, 
     {
         var archive = new SessionArchive(home);
 
-        SessionInspection summary;
-
-        if (words[0] == "inspect")
-        {
-            summary = await archive.InspectAsync(words[1], token);
-        }
-        else
-        {
-            summary = await archive.CopyAsync(words[1], options["to"], token);
-        }
+        var summary = await archive.InspectAsync(words[1], token);
 
         Print(summary);
     }

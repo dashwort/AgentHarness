@@ -43,7 +43,7 @@ public class ResponsesReplayTests
     }
 
     [Fact]
-    public async Task AssistantExamplesDoNotBecomeToolCallsWithoutExplicitIndices()
+    public async Task AssistantExamplesDoNotBecomeToolCallsWithoutRecordedPairs()
     {
         using var handler = new ResponsesSequenceHandler(Stream("end", true));
 
@@ -113,12 +113,11 @@ public class ResponsesReplayTests
 
     private static async Task ReadFollowup(OpenAiResponsesModel model, Call call)
     {
-        var input = new ModelInput([new("user", "question"),
-            new Message("assistant", Wire.Encode(call)) { ProviderCallId = call.ProviderCallId },
-            new("user", "read_file ok: result")], [], 100)
-        {
-            ToolCallIndices = [1]
-        };
+        var invocation = new Message("assistant", "Display only") { Invocation = call };
+
+        var result = new Message("user", "Contents") { Receipt = new("read_file", ToolResultCode.Success) };
+
+        var input = new ModelInput([new("user", "question"), invocation, result], [], 100);
 
         await foreach (var _ in model.StreamAsync(input, default))
         {

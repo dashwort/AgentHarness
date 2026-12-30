@@ -41,6 +41,7 @@ public sealed class TaskTools : IToolSet
             var definition = original with
             {
                 Name = pair.Key,
+                Effect = original.Effect == ToolEffect.Write ? ToolEffect.PrivateWrite : original.Effect,
                 Description = "Task extension: " + original.Description,
                 Initial = !workspace.Tools.Any(t => t.Registration.Purpose == ToolPurpose.Discover),
                 Registration = original.Registration with
@@ -83,7 +84,7 @@ public sealed class TaskTools : IToolSet
                 Name = name
             }, token);
 
-            if (!output.Failed && tool.Effect == ToolEffect.Write)
+            if (!output.Failed && tool.Effect == ToolEffect.PrivateWrite)
             {
                 _extensions.Checkpoint();
             }

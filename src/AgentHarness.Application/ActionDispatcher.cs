@@ -21,27 +21,32 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
             executable = [calls[0]];
         }
 
-        if (detector.IsInspection(calls[0].Name) && detector.RepeatedReads(executable))
+        string[]? keys = null;
+
+        if (detector.IsInspection(executable[0].Name))
         {
-            return Reason.RepeatedAction;
+            keys = executable.Select(protocol.ActionKey).ToArray();
+
+            if (detector.RepeatedReads(keys))
+            {
+                return Reason.RepeatedAction;
+            }
         }
 
-        if (single)
-        {
-            var reason = await RunFirst(calls[0], visible, budget);
-
-            return reason;
-        }
-
-        foreach (var action in calls)
+        for (int index = 0; index < executable.Length; index++)
         {
             int errors = session.Current.Metrics.ToolErrors;
 
-            var reason = await RunAction(action, visible, budget);
+            var reason = await RunAction(executable[index], visible, budget, keys?[index]);
 
             if (reason != null)
             {
                 return reason;
+            }
+
+            if (single)
+            {
+                session.Apply(Reminders.Request(RuntimeReminder.Separate));
             }
 
             if (session.Current.Metrics.ToolErrors > errors)
@@ -53,21 +58,7 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
         return null;
     }
 
-    private async Task<Reason?> RunFirst(Call call, ImmutableArray<Tool> visible, int budget)
-    {
-        var reason = await RunAction(call, visible, budget);
-
-        if (reason != null)
-        {
-            return reason;
-        }
-
-        session.Apply(Reminders.Request(RuntimeReminder.Separate));
-
-        return null;
-    }
-
-    private async Task<Reason?> RunAction(Call call, ImmutableArray<Tool> visible, int budget)
+    private async Task<Reason?> RunAction(Call call, ImmutableArray<Tool> visible, int budget, string? key)
     {
         var metrics = session.Current.Metrics;
 
@@ -76,11 +67,16 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
             return Reason.ActionLimit;
         }
 
-        var action = protocol.ActionKey(call);
+        var action = key ?? protocol.ActionKey(call);
 
         var repeated = RepeatPolicy.Count(session.Current, action);
 
-        if (session.Current.Plan is { Reviewing: true, Recovered: true } && !PlanTool.IsBlock(call.Name))
+        var tool = visible.FirstOrDefault(candidate => candidate.Name == call.Name);
+
+        bool exhausted = session.Current.Plan is { Reviewing: true, Recovered: true };
+
+        if (exhausted && !PlanTool.IsBlock(call.Name) &&
+            !SessionTools.IsRequiredCheck(session.Current, tool, protocol, call))
         {
             var blocked = await plans.BlockPlan("Review still requires work after recovery: " + call.Name);
 
@@ -92,26 +88,26 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
             return Reason.RepeatedAction;
         }
 
-        session.Apply(new ActionBegan(call, history.Intent(call), action, repeated));
+        var intent = await session.Workspace.PrepareAsync(session.Current, history.Intent(call, tool), session.Token);
+
+        if (intent == null)
+        {
+            return Reason.WorkspaceBusy;
+        }
+
+        session.Apply(new ActionBegan(call, intent, action, repeated));
 
         await session.SaveAsync(session.Token);
 
         await events.ToolEvent("tool", call);
 
-        var output = await ExecuteAndRecord(call, visible, budget, action);
-
-        var reason = ReviewResult(output);
+        var reason = await ExecuteAndRecord(call, visible, budget, action);
 
         return reason;
     }
 
     private Reason? ReviewResult(Output output)
     {
-        if (output.Uncertain)
-        {
-            return Reason.AmbiguousAction;
-        }
-
         if (session.Current.Plan?.Blocker != null)
         {
             return Reason.PlanBlocked;
@@ -125,7 +121,7 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
         return null;
     }
 
-    private async Task<Output> ExecuteAndRecord(Call call, ImmutableArray<Tool> visible, int budget, string action)
+    private async Task<Reason?> ExecuteAndRecord(Call call, ImmutableArray<Tool> visible, int budget, string action)
     {
         var previous = session.Current.Plan;
 
@@ -141,7 +137,7 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
 
             await events.ToolEvent("tool_error", call, output);
 
-            return output;
+            return Reason.AmbiguousAction;
         }
 
         if (output.Denied)
@@ -151,7 +147,9 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
 
         long elapsed = Stopwatch.GetElapsedTime(toolStart).Ticks;
 
-        session.Apply(history.Observe(call, protocol.Encode(call), output, elapsed, budget));
+        var fact = history.Observe(call, protocol.Encode(call), output, elapsed, budget);
+
+        session.Apply(await session.Workspace.ObserveAsync(session.Current, fact, session.Token));
 
         var stop = ReviewResult(output);
 
@@ -169,6 +167,6 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
 
         await events.ToolEvent(output.Failed ? "tool_error" : "tool_result", call, output);
 
-        return output;
+        return stop;
     }
 }

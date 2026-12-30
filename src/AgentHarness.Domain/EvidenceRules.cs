@@ -78,6 +78,11 @@ public static class EvidenceRules
             throw new InvalidDataException("Checkpoint contains inconsistent pending work or evidence scope.");
         }
 
+        if (state.PendingOperation != null && string.IsNullOrWhiteSpace(state.PendingOperation.Id))
+        {
+            throw new InvalidDataException("Missing pending operation identity.");
+        }
+
         bool open = state.Outcome is null or TaskOutcome.Blocked;
 
         if (state.Pending != null && !open)
@@ -85,17 +90,37 @@ public static class EvidenceRules
             throw new InvalidDataException("Pending work cannot have a completed outcome.");
         }
 
+        ValidateItems(state);
+
+        ValidateDecisions(state);
+
         if (state.Stop != null && state.Outcome != CompletionEvaluator.Evaluate(state, state.Stop.Value))
         {
             throw new InvalidDataException("Outcome does not match the recorded stop and evidence.");
         }
+    }
 
-        ValidateItems(state);
+    private static void ValidateDecisions(State state)
+    {
+        if (state.Recoveries.IsEmpty)
+        {
+            return;
+        }
+
+        var ids = new HashSet<string>(state.Recoveries.Length);
+
+        foreach (var decision in state.Recoveries)
+        {
+            if (string.IsNullOrWhiteSpace(decision?.DecisionId) || !ids.Add(decision.DecisionId))
+            {
+                throw new InvalidDataException("Missing or duplicate recovery decision identity.");
+            }
+        }
     }
 
     private static void ValidateItems(State state)
     {
-        var ids = new HashSet<string>();
+        var ids = new HashSet<string>(state.Evidence.Length);
 
         int action = 0;
 
@@ -103,6 +128,11 @@ public static class EvidenceRules
 
         foreach (var item in state.Evidence)
         {
+            if (item == null)
+            {
+                throw new InvalidDataException("Missing recorded action.");
+            }
+
             bool order = item.Action != ++action || item.Revision > state.Revision || item.Revision <= revision;
 
             revision = item.Revision;

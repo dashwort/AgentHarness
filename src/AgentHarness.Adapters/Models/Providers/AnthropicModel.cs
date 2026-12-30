@@ -94,20 +94,11 @@ public sealed class AnthropicModel(HttpClient http, Capabilities caps, Uri endpo
                 continue;
             }
 
-            bool position = input.ToolCallIndices.Contains(i);
-
-            bool pair = message.Role == "assistant" && i + 1 < input.Messages.Length;
-
-            if (position && pair)
+            if (input.RecordedCall(i) is Call call)
             {
-                var call = ChatRequest.ParseToolPair(message, input.Messages[i + 1]);
+                AddPair(turns, call, input.Messages[++i], i);
 
-                if (call != null)
-                {
-                    AddPair(turns, call, input.Messages[++i].Text, i);
-
-                    continue;
-                }
+                continue;
             }
 
             turns.Add(new
@@ -120,9 +111,9 @@ public sealed class AnthropicModel(HttpClient http, Capabilities caps, Uri endpo
         return turns;
     }
 
-    private static void AddPair(List<object> turns, Call call, string text, int index)
+    private static void AddPair(List<object> turns, Call call, Message message, int index)
     {
-        var id = "toolu_" + index;
+        var id = call.ProviderCallId ?? "toolu_" + index;
 
         var invocation = new
         {
@@ -136,7 +127,8 @@ public sealed class AnthropicModel(HttpClient http, Capabilities caps, Uri endpo
         {
             type = "tool_result",
             tool_use_id = id,
-            content = text
+            content = message.Text,
+            is_error = message.Receipt!.Code != ToolResultCode.Success
         };
 
         turns.Add(new

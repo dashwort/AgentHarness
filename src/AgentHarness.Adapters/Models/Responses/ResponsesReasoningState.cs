@@ -49,8 +49,10 @@ internal sealed class ResponsesReasoningState
         }
     }
 
-    internal void Append(List<object> messages, Call call, string? providerId, string fallbackId, string output)
+    internal void Append(List<object> messages, Call call, string fallbackId, string output)
     {
+        string? providerId = call.ProviderCallId;
+
         if (providerId != null && _calls.TryGetValue(providerId, out var saved))
         {
             foreach (var reasoning in saved.Reasoning)

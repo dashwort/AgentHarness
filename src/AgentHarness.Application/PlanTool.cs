@@ -48,13 +48,4 @@ internal static class PlanTool
 
         return block;
     }
-
-    internal static bool IsPlan(string name)
-    {
-        bool planning = name is BuiltinToolNames.CreatePlan or BuiltinToolNames.CompleteStep or BuiltinToolNames.AmendPlan;
-
-        bool control = planning || name == BuiltinToolNames.BlockPlan;
-
-        return control;
-    }
 }

@@ -102,9 +102,9 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
             return null;
         }
 
-        if (PlanTool.IsPlan(call.Name))
+        if (BuiltinToolNames.IsPlan(call.Name))
         {
-            if (call.ProviderCallId != null && session.Current.History.Any(m => m.ProviderCallId == call.ProviderCallId))
+            if (call.ProviderCallId != null && session.Current.History.Any(m => m.Invocation?.ProviderCallId == call.ProviderCallId))
             {
                 throw new ArgumentException("Already processed this call.");
             }
@@ -134,7 +134,9 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
 
         bool premature = plan.Items.Length == 0 && tool?.Effect != ToolEffect.Inspect;
 
-        if (plan.Reviewing || premature)
+        bool restricted = plan.Reviewing && !SessionTools.IsRequiredCheck(session.Current, tool, protocol, call);
+
+        if (restricted || premature)
         {
             var denied = new Output("Create a plan before work. During review use amend_plan for missing work.", OutputKind.Failure);
 

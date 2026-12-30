@@ -6,6 +6,18 @@ namespace AgentHarness.Domain;
 public sealed record Evidence(int Action, string Tool, ToolEffect Effect, string? Resource,
     ToolResultCode Result, int? ExitCode, string? OutputReference, DateTimeOffset ObservedAt)
 {
+    /// <summary>Scoped project inputs before a declared check.</summary>
+    public WorkspaceSnapshot? Before
+    {
+        get; init;
+    }
+
+    /// <summary>Scoped project inputs after a declared check.</summary>
+    public WorkspaceSnapshot? After
+    {
+        get; init;
+    }
+
     /// <summary>The operation that produced this observation.</summary>
     public string? OperationId
     {

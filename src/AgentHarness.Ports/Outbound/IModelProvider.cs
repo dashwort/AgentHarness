@@ -14,6 +14,6 @@ public interface IModelProvider
         get;
     }
 
-    /// <summary>Streams response fragments from the model.</summary>
+    /// <summary>Streams a single generation attempt. Signal TextFallback to request separate admission.</summary>
     IAsyncEnumerable<Delta> StreamAsync(ModelInput input, CancellationToken token);
 }

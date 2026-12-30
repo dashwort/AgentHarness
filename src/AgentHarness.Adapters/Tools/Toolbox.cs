@@ -113,6 +113,13 @@ public sealed class Toolbox : IToolSet
             {
                 var source = extension.Definition;
 
+                bool allowed = source.Effect is ToolEffect.Unknown or ToolEffect.Inspect or ToolEffect.Write;
+
+                if (!allowed || source.Registration.Purpose == ToolPurpose.Execute || BuiltinToolNames.IsPlan(source.Name))
+                {
+                    throw new ArgumentException("Custom tools cannot claim reserved execution or session capabilities.", nameof(custom));
+                }
+
                 bool group = source.Effect == ToolEffect.Inspect && source.Registration.IndependentRead;
 
                 var definition = source with

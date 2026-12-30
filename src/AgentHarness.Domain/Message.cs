@@ -9,8 +9,8 @@ public record Message(string Role, string Text)
         get; init;
     }
 
-    /// <summary>Gets the provider identity associated with a tool call, when available.</summary>
-    public string? ProviderCallId
+    /// <summary>Gets the recorded invocation independently of its model-facing text.</summary>
+    public Call? Invocation
     {
         get; init;
     }

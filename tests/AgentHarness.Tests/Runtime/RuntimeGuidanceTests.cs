@@ -64,7 +64,7 @@ public class RuntimeGuidanceTests
     {
         var state = new State(new("probe", "Read value. Return only its colour."), "read", "model",
             [new("assistant", Wire.Encode(new Call(BuiltinToolNames.ReadFile, """{"path":"value"}"""))),
-             new("user", "read_file ok: green")], [], new());
+             new("user", "read_file ok: green") { Receipt = new("read_file", ToolResultCode.Success) }], [], new());
 
         var context = new ContextManager(new JsonModelProtocol()).Build(state, [], 2048);
 
@@ -75,6 +75,18 @@ public class RuntimeGuidanceTests
         Assert.False(context.Compacted);
 
         Assert.Equal("read_file ok: green", state.History[^1].Text);
+    }
+
+    [Fact]
+    public void FailureTextRetainsEmbeddedSuccessMarker()
+    {
+        var error = new Message("user", "read_file failed: expected ok: green") { Receipt = new("read_file", ToolResultCode.Failure) };
+
+        var state = new State(new("probe", "Read"), "read", "model", [new("assistant", "read"), error], [], new());
+
+        var context = new ContextManager(new JsonModelProtocol()).Build(state, [], 2048);
+
+        Assert.Equal(error.Text, context.Input.Messages[3].Text);
     }
 
     [Fact]

@@ -7,7 +7,7 @@ public static class SessionRecovery
 {
     internal static ImmutableArray<RecoveryAction> Allowed(State state)
     {
-        if (state.Stop is Reason.Completed or Reason.Abandoned)
+        if (state.IsClosed)
         {
             var none = ImmutableArray<RecoveryAction>.Empty;
 
@@ -52,7 +52,7 @@ public static class SessionRecovery
             return state;
         }
 
-        if (state.Stop is Reason.Completed or Reason.Abandoned)
+        if (state.IsClosed)
         {
             throw new InvalidOperationException("This session is closed.");
         }

@@ -3,8 +3,10 @@ using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Application;
 
-internal sealed class SessionCheckpoint(State initial, ISessionStore store, ISessionResources? resources = null)
+internal sealed class SessionCheckpoint(State initial, ISessionStore store, ISessionResources? resources, WorkspaceRun workspace)
 {
+    internal WorkspaceRun Workspace { get; } = workspace;
+
     internal State Current { get; private set; } = initial;
 
     internal void Apply(SessionFact fact)

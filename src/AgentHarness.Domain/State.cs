@@ -13,6 +13,12 @@ public record State(Request Request, string Permissions, string Model, Immutable
         get; init;
     }
 
+    /// <summary>Final project observation for the current verification scope.</summary>
+    public WorkspaceSnapshot? FinalWorkspace
+    {
+        get; init;
+    }
+
     /// <summary>Gets the cumulative denial count acknowledged by the operator.</summary>
     public int AcknowledgedDenials
     {
@@ -99,6 +105,18 @@ public record State(Request Request, string Permissions, string Model, Immutable
     {
         get; init;
     }
+
+    /// <summary>Only terminal outcomes release the private task files.</summary>
+    public bool IsClosed => Stop == Reason.Abandoned || CompletedSuccessfully;
+
+    private bool CompletedSuccessfully => Stop == Reason.Completed && !UnresolvedOutcome;
+
+    /// <summary>Whether a caller may continue without first resolving a pending operation or refusal.</summary>
+    public bool CanResume => !IsClosed && Pending == null && !Blocked;
+
+    private bool Blocked => Plan?.Blocker != null || NeedsDecision || Stop == Reason.ConfigurationChanged;
+
+    private bool NeedsDecision => Stop is Reason.ActionDenied or Reason.PlanBlocked or Reason.AmbiguousAction;
 
     /// <summary>Whether retrying incomplete work could repeat a change.</summary>
     public bool RequiresWorkspaceReview => Pending != null || HasChangesToReview;

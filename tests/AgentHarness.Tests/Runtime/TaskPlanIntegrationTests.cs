@@ -334,7 +334,7 @@ public class TaskPlanIntegrationTests
 
     [Theory]
     [InlineData("read_file", "[]", 0)]
-    [InlineData("unknown_call", "{}", 1)]
+    [InlineData("unknown_call", "{}", 0)]
     [InlineData("run_command", "{}", 0)]
     [InlineData("run_command", "{\"command\":false}", 0)]
     public async Task InvalidCallsHaveTypedReceiptsAndNeverDispatch(string tool, string arguments, int denials)

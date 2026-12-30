@@ -75,12 +75,14 @@ internal sealed class ExecutionLoop(SessionCheckpoint session, SessionEvents eve
     {
         if (session.Current.Stop == null)
         {
-            session.Apply(new RunFinished(reason, events.Dropped));
+            var stamp = await session.Workspace.FinalAsync(session.Current, reason, session.Token);
+
+            session.Apply(new RunFinished(reason, events.Dropped, stamp));
         }
 
         await session.SaveAsync(CancellationToken.None);
 
-        await events.Emit("finished", reason.ToString());
+        await events.Emit("finished", (session.Current.Stop ?? reason).ToString());
 
         if (events.Dropped != session.Current.DroppedEvents)
         {

@@ -1,8 +1,26 @@
+using System.Collections.Immutable;
+
 namespace AgentHarness.Domain;
 
 /// <summary>Applies facts in session order. Only this transition publishes a new revision.</summary>
 public static class SessionTransitions
 {
+    /// <summary>Reassembles and validates saved state without applying new facts or advancing the revision.</summary>
+    public static State Restore(State snapshot, ImmutableArray<Message> history,
+        ImmutableArray<Evidence> evidence, ImmutableArray<RecoveryDecision> recoveries)
+    {
+        var restored = snapshot with
+        {
+            History = history,
+            Evidence = evidence,
+            Recoveries = recoveries
+        };
+
+        EvidenceRules.ValidateStored(restored);
+
+        return restored;
+    }
+
     /// <summary>Creates the first session revision and its optional checklist.</summary>
     public static State Start(Request request, string permissions, string model, string? snapshot, Limits? hostLimits = null)
     {
@@ -23,44 +41,13 @@ public static class SessionTransitions
         return state;
     }
 
-    /// <summary>Copies a terminal legacy answer without reconstructing missing observations.</summary>
-    public static State CopyLegacy(State source, string destination)
-    {
-        bool answered = source.Stop == Reason.Completed && source.Outcome == TaskOutcome.Answered;
-
-        bool clean = source.Pending == null && source.PendingOperation == null && source.Metrics.Actions == 0;
-
-        bool empty = source.Evidence.IsEmpty && source.Recoveries.IsEmpty && source.Request.Requirements.IsEmpty;
-
-        bool supported = answered && clean && empty;
-
-        bool incomplete = source.ExtensionSnapshot != null || source.Plan != null || string.IsNullOrWhiteSpace(source.Answer);
-
-        if (!supported || incomplete || source.ReservationBase != null)
-        {
-            throw new InvalidDataException("Only closed direct answers without actions, checks or recovery can be copied.");
-        }
-
-        var request = source.Request with
-        {
-            Id = destination
-        };
-
-        var copy = source with
-        {
-            Request = request
-        };
-
-        return copy;
-    }
-
     /// <summary>Classifies a resume without mutating the saved session.</summary>
     public static State? Stopped(State state, bool changed)
     {
         Reason? stop = state switch
         {
             { Pending: not null } => Reason.AmbiguousAction,
-            { Stop: Reason.Abandoned or Reason.Completed or Reason.ActionDenied } => state.Stop,
+            { IsClosed: true } or { Stop: Reason.ActionDenied } => state.Stop,
             { Plan.Blocker: not null } => Reason.PlanBlocked,
             { Stop: Reason.PlanBlocked } => Reason.PlanBlocked,
             _ when changed => Reason.ConfigurationChanged,
@@ -120,7 +107,7 @@ public static class SessionTransitions
             return;
         }
 
-        if (state.Stop is Reason.Completed or Reason.Abandoned)
+        if (state.IsClosed)
         {
             throw new InvalidOperationException("Session is closed.");
         }
@@ -206,12 +193,24 @@ public static class SessionTransitions
             };
         }
 
+        var plan = state.Plan;
+
+        if (plan == null && request.Planning == PlanningMode.BeforeWork)
+        {
+            plan = new([]);
+        }
+
         var next = state with
         {
             Request = request,
+            Plan = plan,
             HostLimits = host ?? state.HostLimits,
             ReservationBase = null,
             EvidenceStart = state.Evidence.Length,
+            FinalWorkspace = null,
+            LastAction = null,
+            Repeated = 0,
+            Answer = "",
             Outcome = null,
             Stop = null
         };
@@ -346,11 +345,20 @@ public static class SessionTransitions
             throw new InvalidOperationException("Cannot complete unfinished work.");
         }
 
+        state = state with
+        {
+            FinalWorkspace = end.FinalWorkspace
+        };
+
+        var outcome = CompletionEvaluator.Evaluate(state, end.Reason);
+
+        bool unresolved = end.Reason == Reason.Completed && outcome == TaskOutcome.Blocked;
+
         var next = state with
         {
-            Stop = end.Reason,
+            Stop = unresolved ? Reason.ActionDenied : end.Reason,
             DroppedEvents = end.Dropped,
-            Outcome = CompletionEvaluator.Evaluate(state, end.Reason)
+            Outcome = outcome
         };
 
         return next;

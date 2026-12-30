@@ -1,4 +1,3 @@
-using AgentHarness.Protocol;
 using AgentHarness.Adapters.Models;
 using AgentHarness.Domain;
 using Xunit;
@@ -74,11 +73,11 @@ public class ResponsesModelTests
             call = delta.Call ?? call;
         }
 
-        var input = new ModelInput([new("user", "question"), new Message("assistant", Wire.Encode(call)) { ProviderCallId = call!.ProviderCallId },
-            new("user", "read_file ok: contents")], [], 100)
-        {
-            ToolCallIndices = [1]
-        };
+        var invocation = new Message("assistant", "Display only") { Invocation = call };
+
+        var result = new Message("user", "Contents") { Receipt = new("read_file", ToolResultCode.Success) };
+
+        var input = new ModelInput([new("user", "question"), invocation, result], [], 100);
 
         await foreach (var _ in model.StreamAsync(input, default))
         {

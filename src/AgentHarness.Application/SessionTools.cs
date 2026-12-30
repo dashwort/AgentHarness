@@ -14,9 +14,31 @@ public static class SessionTools
 
         if (state.Plan != null)
         {
-            visible = PlanTool.Visible(state.Plan, visible);
+            var planned = PlanTool.Visible(state.Plan, visible);
+
+            if (state.Plan.Reviewing && CompletionEvaluator.Outstanding(state).Any())
+            {
+                planned = planned.AddRange(visible.Where(tool => tool.Registration.Purpose == ToolPurpose.Execute &&
+                    tool.Effect == ToolEffect.Command));
+            }
+
+            visible = planned;
         }
 
         return visible;
+    }
+
+    internal static bool IsRequiredCheck(State state, Tool? tool, IModelProtocol protocol, Call call)
+    {
+        if (tool?.Registration.Purpose != ToolPurpose.Execute || tool.Effect != ToolEffect.Command)
+        {
+            return false;
+        }
+
+        var command = ToolResources.Select(protocol, call, tool);
+
+        bool required = CompletionEvaluator.Outstanding(state).Any(check => check.Command == command);
+
+        return required;
     }
 }

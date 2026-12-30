@@ -100,20 +100,13 @@ internal sealed class ChatRequest(Capabilities capabilities, bool ollama, bool t
         {
             var message = input.Messages[i];
 
-            bool toolPosition = input.ToolCallIndices.Contains(i);
-
-            bool structuredCall = capabilities.Structured && !textTools && toolPosition;
-
-            if (structuredCall && message.Role == "assistant" && i + 1 < input.Messages.Length)
+            if (capabilities.Structured && !textTools && input.RecordedCall(i) is Call call)
             {
-                var call = ParseToolPair(message, input.Messages[i + 1]);
+                string id = call.ProviderCallId ?? "call_" + i;
 
-                if (call != null)
-                {
-                    AddToolMessages(messages, call, "call_" + i, input.Messages[++i].Text);
+                AddToolMessages(messages, call, id, input.Messages[++i].Text);
 
-                    continue;
-                }
+                continue;
             }
 
             messages.Add(new
@@ -124,39 +117,6 @@ internal sealed class ChatRequest(Capabilities capabilities, bool ollama, bool t
         }
 
         return messages;
-    }
-
-    internal static Call? ParseToolPair(Message message, Message result)
-    {
-        if (result.Role != "user" || !message.Text.TrimStart().StartsWith('{'))
-        {
-            return null;
-        }
-
-        try
-        {
-            var call = JsonSerializer.Deserialize<Call>(message.Text, Wire.Json);
-
-            if (call == null || string.IsNullOrEmpty(call.Name) || !call.Valid())
-            {
-                return null;
-            }
-
-            bool successful = result.Text.StartsWith(call.Name + " ok: ", StringComparison.Ordinal);
-
-            bool failed = result.Text.StartsWith(call.Name + " failed: ", StringComparison.Ordinal);
-
-            if (successful || failed)
-            {
-                return call;
-            }
-        }
-        catch (JsonException)
-        {
-            // Ordinary assistant text can begin with a JSON fragment.
-        }
-
-        return null;
     }
 
     void AddToolMessages(List<object> messages, Call call, string id, string result)

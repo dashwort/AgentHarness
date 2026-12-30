@@ -74,6 +74,10 @@ public class AdapterTests : IDisposable
 
         var state = new State(new("abc", "goal"), "read", "test", [], [], new());
 
+        await using var lease = await sessions.LeaseAsync("abc", default);
+
+        await sessions.LoadAsync("abc", default);
+
         await sessions.SaveAsync(state, default);
 
         Assert.Equal("goal", (await sessions.LoadAsync("abc", default))!.Request.Objective);
@@ -87,6 +91,66 @@ public class AdapterTests : IDisposable
     }
 
     [Fact]
+    public async Task NewLeaseRefreshesCheckpointAfterAnotherWriter()
+    {
+        var original = new Sessions(_root, "one");
+
+        var other = new Sessions(_root, "one");
+
+        var state = new State(new("one", "first"), "", "", [], [], new());
+
+        await using (await original.LeaseAsync("one", default))
+        {
+            await original.LoadAsync("one", default);
+
+            await original.SaveAsync(state, default);
+        }
+
+        await using (await other.LeaseAsync("one", default))
+        {
+            var previous = await other.LoadAsync("one", default);
+
+            await other.SaveAsync(previous! with
+            {
+                Revision = 2
+            }, default);
+        }
+
+        await using (await original.LeaseAsync("one", default))
+        {
+            var latest = await original.LoadAsync("one", default);
+
+            Assert.Equal(2, latest!.Revision);
+
+            await original.SaveAsync(latest, default);
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentCheckpointChangeCannotBeSilentlyOverwritten()
+    {
+        var store = new Sessions(_root, "one");
+
+        var state = new State(new("one", "first"), "", "", [], [], new());
+
+        await using var lease = await store.LeaseAsync("one", default);
+
+        await store.LoadAsync("one", default);
+
+        await store.SaveAsync(state, default);
+
+        var file = Path.Combine(_root, "one", "checkpoint.json");
+
+        var external = (await File.ReadAllTextAsync(file)).Replace("first", "other");
+
+        await File.WriteAllTextAsync(file, external);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.SaveAsync(state, default).AsTask());
+
+        Assert.Equal(external, await File.ReadAllTextAsync(file));
+    }
+
+    [Fact]
     public async Task RejectsUnmarkedCheckpointWithoutModifyingIt()
     {
         var sessions = new Sessions(_root);
@@ -97,11 +161,13 @@ public class AdapterTests : IDisposable
 
         await File.WriteAllTextAsync(checkpoint, obsolete);
 
+        await using var lease = await sessions.LeaseAsync("old", default);
+
         await Assert.ThrowsAsync<InvalidDataException>(() => sessions.LoadAsync("old", default).AsTask());
 
         var replacement = new State(new("old", "new"), "", "", [], [], new());
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => sessions.SaveAsync(replacement, default).AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sessions.SaveAsync(replacement, default).AsTask());
 
         Assert.Equal(obsolete, await File.ReadAllTextAsync(checkpoint));
     }

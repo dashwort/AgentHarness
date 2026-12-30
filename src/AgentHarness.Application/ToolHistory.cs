@@ -19,7 +19,7 @@ internal sealed class ToolHistory(SessionCheckpoint session, IToolRegistry regis
             reminder = RuntimeReminder.Unchanged;
         }
 
-        var request = new Message("assistant", action) { ProviderCallId = call.ProviderCallId };
+        var request = new Message("assistant", action) { Invocation = call };
 
         var response = new Message("user", result) { Receipt = new(call.Name, output.Code, output.Reference) };
 
@@ -71,15 +71,14 @@ internal sealed class ToolHistory(SessionCheckpoint session, IToolRegistry regis
         return evidence;
     }
 
-    internal Operation Intent(Call call)
+    internal Operation Intent(Call call, Tool? tool)
     {
-        var tool = registry.Tools.FirstOrDefault(candidate => candidate.Name == call.Name);
-
-        var effect = tool?.Effect ?? ToolEffect.Unknown;
+        // An unavailable name can only produce a local validation error.
+        var effect = tool?.Effect ?? ToolEffect.Control;
 
         var purpose = tool?.Registration.Purpose ?? ToolPurpose.Other;
 
-        if (PlanTool.IsPlan(call.Name))
+        if (BuiltinToolNames.IsPlan(call.Name))
         {
             effect = ToolEffect.Control;
 

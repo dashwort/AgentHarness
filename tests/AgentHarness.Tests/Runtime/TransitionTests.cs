@@ -8,6 +8,32 @@ namespace AgentHarness.Tests.Runtime;
 public sealed class TransitionTests
 {
     [Fact]
+    public void RestorePreservesRevisionAndValidatesAfterAttachingEvidence()
+    {
+        var snapshot = SessionTransitions.Start(new("test", "read"), "project", "model", "snapshot") with
+        {
+            Revision = 7,
+            Metrics = new(Actions: 1),
+            EvidenceStart = 1
+        };
+
+        var item = new Evidence(1, "read", ToolEffect.Inspect, null, ToolResultCode.Success, null, null, DateTimeOffset.UtcNow)
+        {
+            Invocation = new("read"),
+            Revision = 5,
+            OperationId = "action"
+        };
+
+        var restored = SessionTransitions.Restore(snapshot, [], [item], []);
+
+        Assert.Equal(snapshot.Revision, restored.Revision);
+
+        Assert.Equal(item, Assert.Single(restored.Evidence));
+
+        Assert.Throws<InvalidDataException>(() => SessionTransitions.Restore(snapshot, [], [], []));
+    }
+
+    [Fact]
     public void RejectsContradictoryResults()
     {
         Assert.Throws<ArgumentException>(() => new Output("done", OutputKind.Denied, ExitCode: 0));

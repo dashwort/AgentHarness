@@ -68,6 +68,47 @@ public class CliRunTests
     }
 
     [Fact]
+    public async Task MissingCheckCanBeCompletedByExplicitResume()
+    {
+        var root = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            string workspace = root.CreateSubdirectory("workspace").FullName;
+
+            string home = root.CreateSubdirectory("state").FullName;
+
+            var run = new CliWorkspace(new()
+            {
+                ["id"] = "checks",
+                ["access"] = "FullAccess",
+                ["check"] = "echo ok"
+            }, ["run", "Verify"]);
+
+            var model = new Runtime.ScenarioModel(new("done"), new(Call: new("run_command", """{"command":"echo ok"}""")), new("verified"));
+
+            Assert.Equal(1, await run.RunWorkspace(workspace, home, [], model, new(), default));
+
+            var resume = new CliWorkspace(new()
+            {
+                ["access"] = "FullAccess"
+            }, ["resume", "checks"]);
+
+            Assert.Equal(0, await resume.RunWorkspace(workspace, home, [], model, new(), default));
+
+            var summary = await new SessionArchive(home).InspectAsync("checks");
+
+            Assert.Equal(TaskOutcome.Verified, summary.Outcome);
+
+            Assert.False(summary.CanResume);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
     public async Task ExtendTurnBudgetWithoutResettingHistory()
     {
         var root = Directory.CreateTempSubdirectory();

@@ -38,5 +38,7 @@ public enum Reason
     /// <summary>The provider refused the request.</summary>
     ModelRefusal,
     /// <summary>The provider reported an incomplete answer.</summary>
-    ModelInterrupted
+    ModelInterrupted,
+    /// <summary>Another session holds an overlapping project lease. Retry without replaying an effect.</summary>
+    WorkspaceBusy
 }

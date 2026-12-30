@@ -37,12 +37,18 @@ public class ExtensionLeaseTests
 
             extensions.Checkpoint();
 
-            var staged = (await sessions.LoadAsync("retry", default))! with
+            await using (await sessions.LeaseAsync("retry", default))
             {
-                ExtensionSnapshot = extensions.Snapshot
-            };
+                var saved = (await sessions.LoadAsync("retry", default))!;
 
-            await sessions.SaveAsync(staged, default);
+                var staged = saved with
+                {
+                    Revision = saved.Revision + 1,
+                    ExtensionSnapshot = extensions.Snapshot
+                };
+
+                await sessions.SaveAsync(staged, default);
+            }
 
             await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(request));
 

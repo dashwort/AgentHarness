@@ -12,5 +12,7 @@ public enum ToolEffect
     /// <summary>Executes a host command.</summary>
     Command,
     /// <summary>Changes only internal session state.</summary>
-    Control
+    Control,
+    /// <summary>Modifies private task files outside the project.</summary>
+    PrivateWrite
 }

@@ -82,6 +82,59 @@ public sealed class AttemptSettlementTests
         Assert.Empty(handler.Requests);
     }
 
+    [Theory]
+    [InlineData(3, null, Reason.Completed)]
+    [InlineData(4, null, Reason.OutputLimit)]
+    [InlineData(3, 3, Reason.Completed)]
+    [InlineData(3, 4, Reason.OutputLimit)]
+    public async Task CapUsesSettledAttemptOutput(int actual, int? reported, Reason expected)
+    {
+        var delta = new Delta(new string('x', actual * 3), InputTokens: 11, OutputTokens: reported);
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(RecordedResponses.From([delta]), new RunnerCounter(), new RunnerStore(), protocol, new ContextManager(protocol));
+
+        var result = await runner.RunAsync(new("cap", "reply", new(Output: 3)));
+
+        Assert.Equal(expected, result.Stop);
+
+        Assert.Equal(reported ?? actual, result.Metrics.OutputTokens);
+
+        Assert.Equal(reported.HasValue ? 0 : 1, result.Metrics.EstimatedAttempts);
+
+        Assert.Equal(expected == Reason.Completed ? delta.Text : "", result.Answer);
+    }
+
+    [Theory]
+    [InlineData(0, 1, Reason.TurnLimit)]
+    [InlineData(1, 0, Reason.OutputLimit)]
+    public async Task UnreportedCallArgumentsCountBeforeDispatch(int excess, int expectedCalls, Reason stop)
+    {
+        var call = new Call("count", Wire.Encode(new
+        {
+            data = new string('a', 300)
+        }));
+
+        var tools = new RunnerCounter();
+
+        var protocol = new JsonModelProtocol();
+
+        int cap = TextBudget.Estimate(protocol.Encode(call)) - excess;
+
+        var model = RecordedResponses.From([new(Call: call, InputTokens: 1)]);
+
+        var runner = new AgentRunner(model, tools, new RunnerStore(), protocol, new ContextManager(protocol));
+
+        var result = await runner.RunAsync(new("cap", "count", new(Turns: 1, Output: cap)));
+
+        Assert.Equal(stop, result.Stop);
+
+        Assert.Equal(expectedCalls, tools.Count);
+
+        Assert.Equal(cap + excess, result.Metrics.OutputTokens);
+    }
+
     private static AgentRunner Runner(HttpClient client, Capabilities caps, RunnerStore store)
     {
         var protocol = new JsonModelProtocol();

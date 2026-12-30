@@ -39,9 +39,10 @@ public static class Wire
 
         if (type.Type == typeof(Message))
         {
-            var identity = type.Properties.Single(property => property.Name == "providerCallId");
+            // Assistant text already encodes the call. Only checkpoints need the typed copy.
+            var invocation = type.Properties.Single(property => property.Name == "invocation");
 
-            identity.ShouldSerialize = (_, value) => value != null;
+            invocation.ShouldSerialize = (_, _) => false;
 
             var receipt = type.Properties.Single(property => property.Name == "receipt");
 

@@ -45,4 +45,13 @@ public static class BuiltinToolNames
     /// <summary>Wire name for the get_output tool.</summary>
     public const string GetOutput = "get_output";
 
+    /// <summary>Identifies the checklist operations reserved for the runtime.</summary>
+    public static bool IsPlan(string name)
+    {
+        bool planning = name is CreatePlan or CompleteStep or AmendPlan;
+
+        bool reserved = planning || name == BlockPlan;
+
+        return reserved;
+    }
 }

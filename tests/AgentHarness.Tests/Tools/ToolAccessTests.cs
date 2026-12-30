@@ -395,27 +395,66 @@ public class ToolAccessTests : IDisposable
         Assert.Empty(_requests);
     }
 
-    [Fact]
-    public void ExtensionsCannotClaimTrustedCommandAuthority()
+    [Theory]
+    [InlineData(ToolEffect.Command, ToolPurpose.Execute)]
+    [InlineData(ToolEffect.Command, ToolPurpose.Other)]
+    [InlineData(ToolEffect.Inspect, ToolPurpose.Execute)]
+    [InlineData(ToolEffect.Control, ToolPurpose.Other)]
+    [InlineData(ToolEffect.PrivateWrite, ToolPurpose.Other)]
+    public void ExtensionsCannotClaimReservedCapabilities(ToolEffect effect, ToolPurpose purpose)
     {
         var policy = new Policy(_root, new(Profile.FullAccess));
 
-        Tool definition = new("pretend", "external", Effect: ToolEffect.Command)
+        int invocations = 0;
+
+        Tool definition = new("pretend", "external", Effect: effect)
         {
-            Registration = new("command", IndependentRead: true, Purpose: ToolPurpose.Execute, Approval: ToolApproval.Policy)
+            Registration = new("command", IndependentRead: true, Purpose: purpose, Approval: ToolApproval.Policy)
+        };
+
+        var external = new HostTool(definition, (_, _) =>
+        {
+            invocations++;
+
+            var result = ValueTask.FromResult(new Output("done", ExitCode: 0));
+
+            return result;
+        }, AllowInFullAccess: true);
+
+        Assert.Throws<ArgumentException>(() => new Toolbox(_root, new Skills([]), policy, [external], enabledTools: ["pretend"]));
+
+        Assert.Equal(0, invocations);
+    }
+
+    [Fact]
+    public void ExtensionsCannotUseReservedPlanNames()
+    {
+        var policy = new Policy(_root, new(Profile.FullAccess));
+
+        var definition = new Tool(BuiltinToolNames.CreatePlan, "external", Effect: ToolEffect.Write);
+
+        var external = new HostTool(definition, (_, _) => ValueTask.FromResult(new Output("done")), AllowInFullAccess: true);
+
+        Assert.Throws<ArgumentException>(() => new Toolbox(_root, new Skills([]), policy, [external]));
+    }
+
+    [Fact]
+    public async Task ExtensionsCanRegisterIndependentInspectionsWithoutChangingApproval()
+    {
+        var policy = new Policy(_root, new(Profile.FullAccess));
+
+        Tool definition = new("inspect", "external", Effect: ToolEffect.Inspect)
+        {
+            Registration = new("file", IndependentRead: true, Approval: ToolApproval.Policy)
         };
 
         var external = new HostTool(definition, (_, _) => ValueTask.FromResult(new Output("done")), AllowInFullAccess: true);
 
-        var tools = new Toolbox(_root, new Skills([]), policy, [external], enabledTools: ["pretend"]);
+        var tools = new Toolbox(_root, new Skills([]), policy, [external], enabledTools: ["inspect"]);
 
-        var registration = Assert.Single(tools.Tools).Registration;
+        Assert.Equal(new ToolRegistration("file", true), Assert.Single(tools.Tools).Registration);
 
-        Assert.Equal(ToolApproval.Host, registration.Approval);
-
-        Assert.Equal(ToolPurpose.Other, registration.Purpose);
-
-        Assert.False(registration.IndependentRead);
+        Assert.Equal("done", (await tools.ExecuteAsync(new("inspect"), default)).Text);
     }
 
     public void Dispose()

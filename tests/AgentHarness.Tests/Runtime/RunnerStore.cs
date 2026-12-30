@@ -5,6 +5,8 @@ namespace AgentHarness.Tests.Runtime;
 
 class RunnerStore : ISessionStore
 {
+    public Action<State>? BeforeSave;
+
     public State? State;
 
     public State? FirstDeniedCheckpoint;
@@ -26,6 +28,8 @@ class RunnerStore : ISessionStore
 
     public ValueTask SaveAsync(State state, CancellationToken token)
     {
+        BeforeSave?.Invoke(state);
+
         if (state.Metrics.Denials > 0)
         {
             FirstDeniedCheckpoint ??= state;

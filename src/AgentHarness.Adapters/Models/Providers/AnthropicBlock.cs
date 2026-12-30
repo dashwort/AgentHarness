@@ -9,6 +9,7 @@ internal sealed class AnthropicBlock
     private readonly StringBuilder _arguments = new();
 
     private string? _tool;
+    private string? _id;
 
     internal Delta? Read(JsonElement item)
     {
@@ -64,6 +65,13 @@ internal sealed class AnthropicBlock
         {
             _tool = block.GetProperty("name").GetString();
 
+            _id = null;
+
+            if (block.TryGetProperty("id", out var id))
+            {
+                _id = id.GetString();
+            }
+
             _arguments.Clear();
         }
 
@@ -101,7 +109,9 @@ internal sealed class AnthropicBlock
             args = "{}";
         }
 
-        var result = new Delta(Call: new(_tool, args));
+        var call = new Call(_tool, args) { ProviderCallId = _id };
+
+        var result = new Delta(Call: call);
 
         _tool = null;
 
