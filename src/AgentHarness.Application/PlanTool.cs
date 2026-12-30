@@ -42,13 +42,19 @@ internal static class PlanTool
     private const string Operations = "Use exact tool_name followed by a space and its exact relative path or command. " +
         "Success advances automatically. No reporting step.";
 
+    internal static readonly Tool Optional = new Tool(BuiltinToolNames.CreatePlan,
+        "Optional checklist for multiple dependent operations. Only include remaining work. " + Operations, Schema)
+    {
+        Registration = new(Purpose: ToolPurpose.Plan)
+    };
+
     private static readonly Tool Complete = new(BuiltinToolNames.CompleteStep, "Finish only the current step after doing the work. Advance automatically.");
 
     private static readonly Tool Amend = new(BuiltinToolNames.AmendPlan, "Replace unfinished steps only. During review add missing work.", Schema);
 
     internal static ImmutableArray<Tool> Visible(TaskPlan plan, ImmutableArray<Tool> tools, PlanningMode mode)
     {
-        bool automatic = mode == PlanningMode.BeforeWork;
+        bool automatic = mode.TracksOperations();
 
         var amend = Amend;
 

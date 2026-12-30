@@ -6,6 +6,8 @@ namespace AgentHarness.Application;
 /// <summary>Changes only the unfinished portion of a task.</summary>
 public static class TaskPlans
 {
+    internal const int MaximumStepLength = 240;
+
     internal static bool CanAnswerDirectly(State state)
     {
         if (state.Request.Planning != PlanningMode.BeforeWork || state.Plan is not { Items.Length: 0, Blocker: null })
@@ -67,7 +69,7 @@ public static class TaskPlans
     {
         var steps = items.Select(item => item.Trim()).ToArray();
 
-        bool invalid = steps.Any(s => s.Length is 0 or > 240);
+        bool invalid = steps.Any(s => s.Length is 0 or > MaximumStepLength);
 
         if (invalid || steps.Length == 0 || steps.Length + plan.Cursor > 20)
         {

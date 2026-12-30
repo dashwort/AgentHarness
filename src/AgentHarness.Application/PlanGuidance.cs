@@ -13,7 +13,7 @@ internal static class PlanGuidance
             intro = "Answer conversation and read-only questions directly. Inspect first when needed. Call create_plan before changes or commands.";
         }
 
-        if (state.Request.Planning == PlanningMode.BeforeWork)
+        if (state.Request.Planning.TracksOperations())
         {
             string operations = intro + " Permitted changes and commands appear ONLY AFTER create_plan. " +
                 "They are listed in create_plan. Do not search for them. Use exact tool_name and path or command per step.";
@@ -46,7 +46,7 @@ internal static class PlanGuidance
 
             review += "Earlier tool observations still apply during review. Run remaining required commands exactly as listed before reporting completion. ";
 
-            if (state.Request.Planning == PlanningMode.BeforeWork)
+            if (state.Request.Planning.TracksOperations())
             {
                 review += "Use available inspections directly if needed. Do not repeat successful work. ";
             }
@@ -61,7 +61,7 @@ internal static class PlanGuidance
             return review;
         }
 
-        if (state.Request.Planning == PlanningMode.BeforeWork)
+        if (state.Request.Planning.TracksOperations())
         {
             string next = checklist + $"\nExecute operation {plan.Cursor + 1} of {plan.Items.Length} now. " +
                 "Progress advances automatically on a matching success. Never repeat finished operations. " +

@@ -19,6 +19,11 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
             system += ToolGuidance.CapabilitiesFor(available);
         }
 
+        if (state.Request.Planning == PlanningMode.Optional && state.Plan == null)
+        {
+            system += "\n" + ToolGuidance.PermissionsFor(available);
+        }
+
         var history = WithoutPlanningHistory(state);
 
         var objective = new Message("user", state.Request.Objective);
@@ -184,7 +189,7 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
 
             if (used + size > budget)
             {
-                if (state.Plan == null)
+                if (state.Plan == null && state.Request.Planning != PlanningMode.Optional)
                 {
                     break;
                 }
@@ -334,7 +339,7 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
         {
             request = "Use the results above. Call complete_step before answering when the work or explanation is ready.";
 
-            if (mode == PlanningMode.BeforeWork)
+            if (mode.TracksOperations())
             {
                 request = "Perform the current operation. Check its result before continuing.";
             }
@@ -349,7 +354,7 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
             {
                 request = "Review every requested outcome now. Recover missing work if possible. Follow the requested output format exactly.";
 
-                if (mode == PlanningMode.BeforeWork)
+                if (mode.TracksOperations())
                 {
                     request += " " + objective.Text;
                 }

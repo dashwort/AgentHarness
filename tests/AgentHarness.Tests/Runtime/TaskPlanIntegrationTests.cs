@@ -13,6 +13,47 @@ namespace AgentHarness.Tests.Runtime;
 public class TaskPlanIntegrationTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OptionalPlanningRunsDirectlyOrTracksRemainingWork(bool track)
+    {
+        var tools = new RunnerCounter { Tools = [new("save", "save", Initial: true, Effect: ToolEffect.Write)] };
+
+        var plan = new Delta(Call: new("create_plan", """{"steps":["save"]}"""));
+
+        var save = new Delta(Call: new("save"));
+
+        var model = new ScenarioModel(save, new("done"));
+
+        if (track)
+        {
+            model = new ScenarioModel(plan, save, new("done"));
+        }
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(model, tools, new RunnerStore(), protocol, new ContextManager(protocol));
+
+        var state = await runner.RunAsync(new("optional", "Save")
+        {
+            Planning = PlanningMode.Optional,
+            Conversation = [new("user", "Access?"), new("assistant", "No access")]
+        });
+
+        Assert.Equal(Reason.Completed, state.Stop);
+
+        Assert.Equal(1, tools.Count);
+
+        Assert.Equal(TaskOutcome.Unverified, state.Outcome);
+
+        Assert.Equal(track, state.Plan?.Reviewing == true);
+
+        Assert.Contains("Available now: save", model.Inputs[0].Messages.Last().Text);
+
+        Assert.Equal(["save", "create_plan"], model.Inputs[0].Tools.Select(tool => tool.Name));
+    }
+
+    [Theory]
     [InlineData("inspect_data", ToolEffect.Inspect, 1)]
     [InlineData("read_file", ToolEffect.Write, 0)]
     [InlineData("list_directory", ToolEffect.Unknown, 0)]
@@ -169,11 +210,14 @@ public class TaskPlanIntegrationTests
         Assert.DoesNotContain("complete_step", messages[^1].Text);
     }
 
-    [Fact]
-    public void CompactionKeepsCorrectionsAndOrderedCommandResults()
+    [Theory]
+    [InlineData(PlanningMode.Required)]
+    [InlineData(PlanningMode.Optional)]
+    public void CompactionKeepsCorrectionsAndOrderedCommandResults(PlanningMode mode)
     {
         var request = new Request("plan", "Repair it")
         {
+            Planning = mode,
             Conversation = [new("user", "Keep the other files"), new("assistant", "Yes"),
                     new("user", "Use the new target"), new("assistant", new string('x', 8000))]
         };
@@ -187,10 +231,15 @@ public class TaskPlanIntegrationTests
              new("assistant", "read"), new("user", "read_file ok: " + new string('x', 9000))
              {
                  Receipt = new("read_file", ToolResultCode.Success)
-             }], [], new())
+             }], [], new());
+
+        if (mode == PlanningMode.Required)
         {
-            Plan = new TaskPlan(["Repair"], 1)
-        };
+            state = state with
+            {
+                Plan = new TaskPlan(["Repair"], 1)
+            };
+        }
 
         var frame = new ContextManager(new JsonModelProtocol()).Build(state, [], 2048);
 
@@ -452,6 +501,41 @@ public class TaskPlanIntegrationTests
     private static readonly Call SecondFile = new("write_file", """{"path":"b","content":"second"}""");
 
     [Fact]
+    public async Task LongPathsNeverProduceATruncatedAmendment()
+    {
+        var path = new string('a', 238);
+
+        var write = new Call("write_file", $$"""{"path":"{{path}}","content":"test"}""");
+
+        var state = await Run([new(Call: TwoFiles), new(Call: write), new("done"), new("done")], PlanningMode.Optional);
+
+        Assert.Equal(ToolResultCode.Failure, state.Evidence[1].Result);
+
+        Assert.DoesNotContain("call amend_plan with", state.Evidence[1].ResultText);
+    }
+
+    [Fact]
+    public async Task DescriptiveFileStepShowsExactAmendmentWithoutExecutingTheMismatch()
+    {
+        var plan = new Call("create_plan", """{"steps":["write_file a with the original contents","write_file b"]}""");
+
+        var fix = new Call("amend_plan", TwoFiles.Arguments);
+
+        var state = await Run([new(Call: plan), new(Call: FirstFile), new(Call: fix),
+            new(Call: FirstFile), new(Call: SecondFile), new("done")], PlanningMode.Optional);
+
+        Assert.Equal(ToolResultCode.Failure, state.Evidence[1].Result);
+
+        Assert.Contains("write_file a with the original contents", state.Evidence[1].ResultText);
+
+        Assert.Contains("\"write_file a\"", state.Evidence[1].ResultText);
+
+        Assert.Equal(ToolResultCode.Success, state.Evidence[3].Result);
+
+        Assert.Equal(2, state.Plan!.Cursor);
+    }
+
+    [Fact]
     public async Task ProgressRequiresMatchingSuccessfulWork()
     {
         var state = await Run([new(Call: TwoFiles), new(Call: Done), new(Call: SecondFile), new(Call: new("list_directory")),
@@ -519,6 +603,7 @@ public class TaskPlanIntegrationTests
 
     [Theory]
     [InlineData(PlanningMode.None, Reason.ActionDenied)]
+    [InlineData(PlanningMode.Optional, Reason.ActionDenied)]
     [InlineData(PlanningMode.Required, Reason.PlanBlocked)]
     public async Task FirstRefusalCheckpointCannotRepromptAfterRestart(PlanningMode planning, Reason stop)
     {
@@ -565,6 +650,113 @@ public class TaskPlanIntegrationTests
             Assert.Equal(denied.Answer, resumed.Answer);
 
             Assert.Equal(denied.Plan?.Blocker, resumed.Plan?.Blocker);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpeningAChecklistDoesNotRepeatADirectEffect(bool intervening)
+    {
+        var tools = new RunnerCounter
+        {
+            Tools = [new("save", "save", Initial: true, Effect: ToolEffect.Write), new("other", "other", Initial: true, Effect: ToolEffect.Write)]
+        };
+
+        var plan = new Delta(Call: new("create_plan", """{"steps":["save"]}"""));
+
+        var save = new Delta(Call: new("save"));
+
+        var block = new Delta(Call: new("block_plan", """{"reason":"duplicate"}"""));
+
+        var model = new ScenarioModel(save, plan, save, block, new("done"));
+
+        if (intervening)
+        {
+            model = new ScenarioModel(save, new(Call: new("other")), plan, save, block, new("done"));
+        }
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(model, tools, new RunnerStore(), protocol, new ContextManager(protocol));
+
+        var state = await runner.RunAsync(new("repeat", "Save once")
+        {
+            Planning = PlanningMode.Optional
+        });
+
+        Assert.Single(state.Evidence, item => item.Tool == "save" && item.Result == ToolResultCode.Success);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("hidden")]
+    [InlineData("")]
+    public async Task InvalidOptionalPlanDoesNotStartTracking(string step)
+    {
+        var tools = new RunnerCounter { Tools = [new("hidden", "deferred"), new("save", "save", Initial: true, Effect: ToolEffect.Write)] };
+
+        var plan = new Call("create_plan", $$"""{"steps":["{{step}}"]}""");
+
+        var model = new ScenarioModel(new(Call: plan), new(Call: new("save")), new("done"));
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(model, tools, new RunnerStore(), protocol, new ContextManager(protocol));
+
+        var state = await runner.RunAsync(new("bad", "Save")
+        {
+            Planning = PlanningMode.Optional
+        });
+
+        Assert.Null(state.Plan);
+
+        Assert.Equal(1, tools.Count);
+
+        Assert.NotEqual(ToolResultCode.Success, state.Evidence[0].Result);
+
+        Assert.Equal(Reason.Completed, state.Stop);
+    }
+
+    [Theory]
+    [InlineData(Profile.FullAccess, "Commands run without user approval.")]
+    [InlineData(Profile.Project, "Each command needs user approval.")]
+    [InlineData(Profile.ReadOnly, "Planning is optional")]
+    public async Task OptionalGuidanceUsesActualCommandPolicy(Profile access, string expected)
+    {
+        var root = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            var policy = new Policy(root.FullName, new(access), (_, _) => ValueTask.FromResult(false));
+
+            var tools = new Toolbox(root.FullName, new Skills([]), policy);
+
+            var model = new ScenarioModel(new Delta("done"));
+
+            var protocol = new JsonModelProtocol();
+
+            var runner = new AgentRunner(model, tools, new RunnerStore(), protocol, new ContextManager(protocol));
+
+            await runner.RunAsync(new("profile", "What can you do?")
+            {
+                Planning = PlanningMode.Optional,
+                Conversation = [new("user", "Access?"), new("assistant", "Commands are unavailable.")]
+            });
+
+            var input = Assert.Single(model.Inputs);
+
+            Assert.Contains(expected, input.Messages[0].Text);
+
+            Assert.Contains(expected, input.Messages[^1].Text);
+
+            Assert.Equal(access != Profile.ReadOnly, input.Tools.Any(t => t.Name == "run_command"));
+
+            Assert.Equal(access != Profile.ReadOnly, input.Messages[0].Text.Contains("UTC offset", StringComparison.Ordinal));
         }
         finally
         {

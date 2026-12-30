@@ -10,5 +10,8 @@ public enum PlanningMode
     BeforeWork,
 
     /// <summary>Require a checklist even for a direct response.</summary>
-    Required
+    Required,
+
+    /// <summary>Allow direct operations until a checklist is created.</summary>
+    Optional
 }

@@ -1,16 +1,19 @@
 # Planning and evidence
 
-A request chooses one of three planning modes.
+A request chooses one of four planning modes.
 
 - `None` runs without a persistent checklist.
-- `BeforeWork` lets Studio answer an ordinary question in one turn. A tool task can inspect the workspace before planning. Commands and edits require an active plan.
+- `Optional` is the Studio default for new turns. It allows direct tool calls and lets the agent start a checklist for remaining work.
+- `BeforeWork` allows direct answers and inspections. Commands and edits require an active plan.
 - `Required` requires a checklist even for a direct reply.
 
-When a Studio chat continues, the model receives the prior conversation followed by a summary of current tools and the new request. Earlier assistant claims about missing tools describe previous turns. The current list comes from the enabled tools for this run. Tools listed as available after planning still require an active plan and normal permissions. The saved user request is unchanged.
+When a Studio chat continues, the model receives the prior conversation followed by a summary of current tools and the new request. Earlier assistant claims about missing tools describe previous turns. The current list comes from the enabled tools for this run. Planning leaves the host approval rules unchanged. Resuming a saved run keeps its original planning mode. The saved user request is unchanged.
 
-In Studio, a successful inspection can end with an answer. For work, use `create_plan` with remaining operations in order. For example, after reading a file, send `{"steps":["edit_file notes.txt","read_file notes.txt"]}`. Each entry names a registered tool followed by its exact resource, such as a relative path or command. Use the tool name alone for tools without a resource field. Keep each entry within 240 characters and the whole plan within 20 steps. Avoid secrets in commands and plans.
+To start tracking work in Studio, use `create_plan` with remaining operations in order. For example, after reading a file, send `{"steps":["edit_file notes.txt","read_file notes.txt"]}`. Each entry names a registered tool followed by its exact resource, such as a relative path or command. Use the tool name alone for tools without a resource field. Keep each entry within 240 characters and the whole plan within 20 steps. Avoid secrets in commands and plans.
 
-Studio advances automatically on a matching successful observation. A command needs exit code zero. Incidental reads are allowed. Changes and commands must match the current item. A tool result establishes that operation only. It cannot establish the quality of an edit or coverage of the request. Only `Required` uses narrative steps with manual `complete_step`, including explanations.
+An active Studio checklist advances automatically on a matching successful observation. A command needs exit code zero. Incidental reads are allowed. Changes and commands must match the current item. A tool result establishes that operation only. It cannot establish the quality of an edit or coverage of the request. Only `Required` uses narrative steps with manual `complete_step`, including explanations.
+
+Optional planning rejects an exact repeat of a successful direct write or command when the same action appears on a later checklist in the same attempt. Outstanding declared checks can run again. This guard compares tool arguments and cannot identify equivalent commands written differently.
 
 Use `amend_plan` to replace remaining items and `block_plan` to report a blocker. The cursor advances one item at a time. Amendments retain completed items. Studio keeps permitted inspections available during review, including after the single allowed amendment. Read-backs do not move the finished cursor. Missing changes require an amendment. During final review, the runner also allows outstanding declared commands with normal approval, even after an amendment or at the 20-step limit. A blocker is a structured operation with a reason. Text in an answer cannot set the blocker.
 

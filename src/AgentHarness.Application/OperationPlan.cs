@@ -58,9 +58,48 @@ internal static class OperationPlan
         return tool;
     }
 
+    internal static bool RepeatsDirectAction(State state)
+    {
+        if (state.Request.Planning != PlanningMode.Optional || state.PendingOperation?.Effect is not (ToolEffect.Write or ToolEffect.Command))
+        {
+            return false;
+        }
+
+        var pending = state.PendingOperation;
+
+        if (pending.Effect == ToolEffect.Command && CompletionEvaluator.Outstanding(state).Any(check => check.Command == pending.Resource))
+        {
+            return false;
+        }
+
+        bool repeated = false;
+
+        foreach (var prior in state.Evidence.Skip(state.EvidenceStart))
+        {
+            if (prior.Result != ToolResultCode.Success || prior.Denied)
+            {
+                continue;
+            }
+
+            if (prior.Capability == nameof(ToolPurpose.Plan))
+            {
+                return repeated;
+            }
+
+            bool succeeded = prior.Effect != ToolEffect.Command || prior.ExitCode == 0;
+
+            if (succeeded && prior.ActionKey == state.LastAction)
+            {
+                repeated = true;
+            }
+        }
+
+        return false;
+    }
+
     internal static bool Allows(State state, Tool? tool)
     {
-        if (state.Request.Planning != PlanningMode.BeforeWork || state.Plan is not { Reviewing: false, Items.Length: > 0 } plan)
+        if (!state.Request.Planning.TracksOperations() || state.Plan is not { Reviewing: false, Items.Length: > 0 } plan)
         {
             return true;
         }
@@ -73,7 +112,7 @@ internal static class OperationPlan
 
     internal static TaskPlan? Advance(State state)
     {
-        if (state.Request.Planning != PlanningMode.BeforeWork || state.Plan is not { Reviewing: false, Items.Length: > 0 } plan)
+        if (!state.Request.Planning.TracksOperations() || state.Plan is not { Reviewing: false, Items.Length: > 0 } plan)
         {
             return null;
         }

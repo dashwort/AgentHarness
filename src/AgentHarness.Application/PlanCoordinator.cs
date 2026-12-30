@@ -27,7 +27,7 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
 
         var reminder = plan.Items.Length == 0 ? RuntimeReminder.CreatePlan : RuntimeReminder.CompleteStep;
 
-        if (reminder == RuntimeReminder.CompleteStep && current.Request.Planning == PlanningMode.BeforeWork)
+        if (reminder == RuntimeReminder.CompleteStep && current.Request.Planning.TracksOperations())
         {
             reminder = RuntimeReminder.PerformStep;
         }
@@ -102,51 +102,23 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
 
     internal Output? HandlePlanCall(Call call, Tool? tool)
     {
-        if (session.Current.Plan is not TaskPlan plan)
+        var plan = session.Current.Plan;
+
+        if (plan == null)
         {
-            return null;
+            if (session.Current.Request.Planning != PlanningMode.Optional || tool != PlanTool.Optional)
+            {
+                return null;
+            }
+
+            plan = TaskPlans.Create();
         }
 
         if (BuiltinToolNames.IsPlan(call.Name))
         {
-            if (call.ProviderCallId != null && session.Current.History.Any(m => m.Invocation?.ProviderCallId == call.ProviderCallId))
-            {
-                throw new ArgumentException("Already processed this call.");
-            }
+            var result = UpdatePlan(call, plan);
 
-            if (call.Name == BuiltinToolNames.BlockPlan)
-            {
-                var result = RecordBlocker(call);
-
-                return result;
-            }
-
-            bool automatic = session.Current.Request.Planning == PlanningMode.BeforeWork;
-
-            if (automatic && call.Name == BuiltinToolNames.CompleteStep)
-            {
-                throw new ArgumentException("Perform the current operation. It advances only on success.");
-            }
-
-            var updated = TaskPlans.Apply(protocol, plan, session.RequestedCursor, call);
-
-            if (automatic)
-            {
-                OperationPlan.Validate(plan, updated, registry.Tools);
-            }
-
-            session.Apply(new PlanChanged(updated));
-
-            string message = "Review requested outcomes.";
-
-            if (!updated.Reviewing)
-            {
-                message = "Current: " + updated.Items[updated.Cursor];
-            }
-
-            var success = new Output(message);
-
-            return success;
+            return result;
         }
 
         bool premature = plan.Items.Length == 0 && tool?.Effect != ToolEffect.Inspect;
@@ -160,13 +132,97 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
             return denied;
         }
 
+        if (OperationPlan.RepeatsDirectAction(session.Current))
+        {
+            var repeated = new Output("This action already succeeded before planning. Amend the remaining work.", OutputKind.Failure);
+
+            return repeated;
+        }
+
         if (!OperationPlan.Allows(session.Current, tool))
         {
-            var mismatch = new Output("Perform the current planned operation first or amend_plan.", OutputKind.Failure);
+            var mismatch = Mismatch(plan, tool);
 
             return mismatch;
         }
 
         return null;
+    }
+
+    private Output Mismatch(TaskPlan plan, Tool? tool)
+    {
+        string help = "Perform the current planned operation first or amend_plan.";
+
+        var resource = session.Current.PendingOperation?.Resource;
+
+        bool file = tool?.Registration.Purpose is ToolPurpose.Create or ToolPurpose.Edit;
+
+        string step = tool?.Name + " " + resource;
+
+        bool fits = resource != null && step.Length <= TaskPlans.MaximumStepLength;
+
+        if (file && fits && session.Current.Request.Planning == PlanningMode.Optional)
+        {
+            var actual = protocol.Encode(step);
+
+            var expected = protocol.Encode(plan.Items[plan.Cursor]);
+
+            help = $"No file changed. Planned {expected}, attempted {actual}. " +
+                $"If the attempted path is correct, call amend_plan with {actual} and all remaining steps. " +
+                "For each file step include only the tool name and exact path. Omit descriptions and content.";
+        }
+
+        var failure = new Output(help, OutputKind.Failure);
+
+        return failure;
+    }
+
+    private Output UpdatePlan(Call call, TaskPlan plan)
+    {
+        if (call.ProviderCallId != null && session.Current.History.Any(m => m.Invocation?.ProviderCallId == call.ProviderCallId))
+        {
+            throw new ArgumentException("Already processed this call.");
+        }
+
+        if (call.Name == BuiltinToolNames.BlockPlan)
+        {
+            var result = RecordBlocker(call);
+
+            return result;
+        }
+
+        bool automatic = session.Current.Request.Planning.TracksOperations();
+
+        if (automatic && call.Name == BuiltinToolNames.CompleteStep)
+        {
+            throw new ArgumentException("Perform the current operation. It advances only on success.");
+        }
+
+        var updated = TaskPlans.Apply(protocol, plan, session.RequestedCursor, call);
+
+        if (automatic)
+        {
+            var allowed = registry.Tools;
+
+            if (session.Current.Request.Planning == PlanningMode.Optional)
+            {
+                allowed = SessionTools.Available(session.Current, registry);
+            }
+
+            OperationPlan.Validate(plan, updated, allowed);
+        }
+
+        session.Apply(new PlanChanged(updated));
+
+        string message = "Review requested outcomes.";
+
+        if (!updated.Reviewing)
+        {
+            message = "Current: " + updated.Items[updated.Cursor];
+        }
+
+        var success = new Output(message);
+
+        return success;
     }
 }

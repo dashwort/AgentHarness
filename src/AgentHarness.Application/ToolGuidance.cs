@@ -7,8 +7,11 @@ internal static class ToolGuidance
 {
     internal static Message CurrentRequest(State state, ImmutableArray<Tool> tools, Message objective)
     {
-        if (state.Request.Conversation.IsEmpty || state.Request.Planning != PlanningMode.BeforeWork ||
-            state.Plan is not { Items.Length: 0 })
+        bool initial = state.Request.Planning == PlanningMode.BeforeWork && state.Plan is { Items.Length: 0 };
+
+        bool optional = state.Request.Planning == PlanningMode.Optional && state.Plan == null;
+
+        if (state.Request.Conversation.IsEmpty || !(initial || optional))
         {
             return objective;
         }
@@ -22,13 +25,47 @@ internal static class ToolGuidance
 
         var names = tools.Where(HasSafeName).Select(tool => tool.Name);
 
+        var guidance = create.Description;
+
+        if (optional)
+        {
+            guidance = PermissionsFor(tools);
+        }
+
         string current = "New turn. Earlier assistant statements about tool availability apply only to earlier turns. " +
             "Respect user instructions and approvals. Available now: " + string.Join(", ", names) + ". " +
-            create.Description + "\n\nCurrent request:\n" + objective.Text;
+            guidance + "\n\nCurrent request:\n" + objective.Text;
 
         var request = new Message("user", current);
 
         return request;
+    }
+
+    internal static string PermissionsFor(ImmutableArray<Tool> tools)
+    {
+        string facts = "Use tools directly for simple tasks. Planning is optional and grants no permissions. " +
+            "For capability questions describe available tools without calling them.";
+
+        var command = tools.FirstOrDefault(t => HasSafeName(t) && t.Registration.Purpose == ToolPurpose.Execute);
+
+        if (command != null)
+        {
+            facts += " Use " + command.Name + " to query live system facts. For local time, query and report the UTC offset too.";
+
+            facts += command.Registration.Approval switch
+            {
+                ToolApproval.Host => " Commands run without user approval.",
+                ToolApproval.ReviewCommand => " Each command needs user approval.",
+                _ => ""
+            };
+        }
+
+        if (tools.Any(t => t.Registration.Approval == ToolApproval.ReviewFile))
+        {
+            facts += " File changes need user approval.";
+        }
+
+        return facts;
     }
 
     internal static bool HasSafeName(Tool tool)
