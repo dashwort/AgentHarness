@@ -50,6 +50,8 @@ public sealed class CheckpointRestartTests : IToolSet, IDisposable
 
         if (Environment.GetEnvironmentVariable(ChildRoot) != null)
         {
+            await File.WriteAllBytesAsync(Path.Combine(Folder, "writer"), BitConverter.GetBytes(Environment.ProcessId), token);
+
             await File.WriteAllTextAsync(Path.Combine(Folder, "ready"), "", token);
 
             await Task.Delay(TimeSpan.FromMinutes(1), token);
@@ -105,11 +107,19 @@ public sealed class CheckpointRestartTests : IToolSet, IDisposable
                 await Task.Delay(50, deadline.Token);
             }
 
+            var pid = BitConverter.ToInt32(await File.ReadAllBytesAsync(Path.Combine(Folder, "writer"), deadline.Token));
+
+            using var writer = Process.GetProcessById(pid);
+
             var live = await new Sessions(Folder).InspectAsync(Id, deadline.Token);
 
             operation = Assert.IsType<Operation>(live.PendingOperation);
 
             Assert.Equal("count", live.PendingTool);
+
+            child.Kill(true);
+
+            await writer.WaitForExitAsync(deadline.Token);
         }
         finally
         {
