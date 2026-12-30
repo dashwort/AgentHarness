@@ -17,8 +17,11 @@ try {
         if ($LASTEXITCODE) { throw "Failed to reference $package" }
     }
     Copy-Item -LiteralPath $example -Destination Program.cs -Force
-    $source = if ($ConfigPath) { @('--configfile', $ConfigPath) } else { @("-p:RestoreAdditionalProjectSources=$feed") }
-    dotnet restore @source --packages ./obj/packages
+    if ($ConfigPath) {
+        dotnet restore --configfile $ConfigPath --packages ./obj/packages
+    } else {
+        dotnet restore "-p:RestoreAdditionalProjectSources=$feed" --packages ./obj/packages
+    }
     if ($LASTEXITCODE) { throw 'Package restore failed' }
     dotnet run --no-restore
     if ($LASTEXITCODE) { throw 'Package consumer failed' }
