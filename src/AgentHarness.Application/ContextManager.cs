@@ -23,7 +23,7 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
 
         var objective = new Message("user", state.Request.Objective);
 
-        var messages = new List<Message> { new("system", system), objective };
+        var messages = new List<Message> { new("system", system), ToolGuidance.CurrentRequest(state, available, objective) };
 
         AddUntrustedData(state, messages);
 
@@ -55,7 +55,15 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
 
         if (!history.IsEmpty)
         {
-            AddReminder(messages, objective, state.Plan, budget, ref used);
+            bool direct = TaskPlans.CanAnswerDirectly(state);
+
+            bool discovery = state.Evidence.LastOrDefault()?.Capability == nameof(ToolPurpose.Discover);
+
+            bool answer = direct && !discovery;
+
+            var requiredPlan = answer ? null : state.Plan;
+
+            AddReminder(messages, objective, requiredPlan, state.Request.Planning, budget, ref used);
         }
 
         var input = new ModelInput([.. messages], available, Math.Min(limits.Output, Math.Max(1, budget - used)));
@@ -116,7 +124,7 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
 
         if (state.Plan is TaskPlan plan)
         {
-            system += "\n" + PlanGuidance(plan, state.Request.Planning);
+            system += "\n" + PlanGuidance.Describe(plan, state);
         }
 
         if (state.Repeated > 1)
@@ -125,51 +133,6 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
         }
 
         return system;
-    }
-
-    private static string PlanGuidance(TaskPlan plan, PlanningMode planning)
-    {
-        const string checklist = "Task plan:";
-
-        if (plan.Items.Length == 0)
-        {
-            string intro = "Task plan: First call create_plan.";
-
-            if (planning == PlanningMode.BeforeWork)
-            {
-                intro = "Answer ordinary conversation directly. For tool work call create_plan first.";
-            }
-
-            string initial = intro + " Include every requested outcome, including checks after changes. " +
-                "Use one short step per deliverable. Combine related actions. Never add a reporting step. " +
-                "Permitted commands and edits appear after planning.";
-
-            return initial;
-        }
-
-        if (plan.Reviewing)
-        {
-            string review = checklist + "\nReview the original request and corrections against actual results in order. " +
-                "Check for omitted work, errors and checks needed after changes. A plan is not proof. Distinguish child failures from launcher exit codes. ";
-
-            review += "Run remaining required commands exactly as listed before reporting completion. ";
-
-            if (!plan.Recovered)
-            {
-                review += "If work is missing, call amend_plan once listing just the missing work. ";
-            }
-
-            review += "If blocked, call block_plan with a reason. Otherwise report only verified results.";
-
-            return review;
-        }
-
-        string active = checklist + $"\nCurrent step {plan.Cursor + 1} of {plan.Items.Length}. Earlier steps are done. " +
-            "Use prior results and avoid repeating finished work. Call complete_step once per finished step. " +
-            "Close any reporting step when ready to answer. Only amend_plan if remaining work changes. " +
-            "If blocked, call block_plan with the reason.";
-
-        return active;
     }
 
     private static ImmutableArray<Message> WithoutPlanningHistory(State state)
@@ -185,7 +148,9 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
         {
             var result = state.History[i + 1];
 
-            if (result.Receipt is { } receipt && BuiltinToolNames.IsPlan(receipt.Name))
+            bool latestFailure = i + 2 == state.History.Length && result.Receipt?.Code != ToolResultCode.Success;
+
+            if (!latestFailure && result.Receipt is { } receipt && BuiltinToolNames.IsPlan(receipt.Name))
             {
                 continue;
             }
@@ -355,7 +320,7 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
         return excerpt;
     }
 
-    private void AddReminder(List<Message> messages, Message objective, TaskPlan? plan, int budget, ref int used)
+    private void AddReminder(List<Message> messages, Message objective, TaskPlan? plan, PlanningMode mode, int budget, ref int used)
     {
         // Keep the user's instructions near the results without displacing any tool evidence.
         if (messages.Count <= 2)
@@ -369,14 +334,25 @@ public sealed class ContextManager(IModelProtocol protocol) : IContextManager
         {
             request = "Use the results above. Call complete_step before answering when the work or explanation is ready.";
 
+            if (mode == PlanningMode.BeforeWork)
+            {
+                request = "Perform the current operation. Check its result before continuing.";
+            }
+
             if (plan.Items.Length == 0)
             {
-                request = "Call create_plan now to enable the permitted tools.";
+                request = "For changes or commands call create_plan now. Enabled operations appear after planning. " +
+                    "Search only finds optional tools. Keep prior results. " + objective.Text;
             }
 
             if (plan.Reviewing)
             {
-                request = "Review every requested outcome now. Recover missing work if possible. Report observed results and errors.";
+                request = "Review every requested outcome now. Recover missing work if possible. Follow the requested output format exactly.";
+
+                if (mode == PlanningMode.BeforeWork)
+                {
+                    request += " " + objective.Text;
+                }
             }
         }
 

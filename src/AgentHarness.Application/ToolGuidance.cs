@@ -5,9 +5,42 @@ namespace AgentHarness.Application;
 
 internal static class ToolGuidance
 {
+    internal static Message CurrentRequest(State state, ImmutableArray<Tool> tools, Message objective)
+    {
+        if (state.Request.Conversation.IsEmpty || state.Request.Planning != PlanningMode.BeforeWork ||
+            state.Plan is not { Items.Length: 0 })
+        {
+            return objective;
+        }
+
+        var create = tools.FirstOrDefault(tool => tool.Registration.Purpose == ToolPurpose.Plan);
+
+        if (create == null)
+        {
+            return objective;
+        }
+
+        var names = tools.Where(HasSafeName).Select(tool => tool.Name);
+
+        string current = "New turn. Earlier assistant statements about tool availability apply only to earlier turns. " +
+            "Respect user instructions and approvals. Available now: " + string.Join(", ", names) + ". " +
+            create.Description + "\n\nCurrent request:\n" + objective.Text;
+
+        var request = new Message("user", current);
+
+        return request;
+    }
+
+    internal static bool HasSafeName(Tool tool)
+    {
+        bool safe = tool.Name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
+
+        return safe;
+    }
+
     internal static string CapabilitiesFor(ImmutableArray<Tool> tools)
     {
-        var registered = tools.Where(t => t.Name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')).ToArray();
+        var registered = tools.Where(HasSafeName).ToArray();
 
         string message = "\nAvailable this step: " + string.Join(", ", registered.Select(t => t.Name)) + ".";
 

@@ -6,11 +6,17 @@ A request chooses one of three planning modes.
 - `BeforeWork` lets Studio answer an ordinary question in one turn. A tool task can inspect the workspace before planning. Commands and edits require an active plan.
 - `Required` requires a checklist even for a direct reply.
 
-The provider uses `create_plan`, `complete_step`, `amend_plan` and `block_plan`. The cursor advances one item at a time. Amendments retain completed items. Final review can add missing work once. During final review, the runner also allows outstanding declared commands with normal approval, even after an amendment or at the 20-step limit. A blocker is a structured operation with a reason. Text in an answer cannot set the blocker.
+When a Studio chat continues, the model receives the prior conversation followed by a summary of current tools and the new request. Earlier assistant claims about missing tools describe previous turns. The current list comes from the enabled tools for this run. Tools listed as available after planning still require an active plan and normal permissions. The saved user request is unchanged.
+
+In Studio, a successful inspection can end with an answer. For work, use `create_plan` with remaining operations in order. For example, after reading a file, send `{"steps":["edit_file notes.txt","read_file notes.txt"]}`. Each entry names a registered tool followed by its exact resource, such as a relative path or command. Use the tool name alone for tools without a resource field. Keep each entry within 240 characters and the whole plan within 20 steps. Avoid secrets in commands and plans.
+
+Studio advances automatically on a matching successful observation. A command needs exit code zero. Incidental reads are allowed. Changes and commands must match the current item. A tool result establishes that operation only. It cannot establish the quality of an edit or coverage of the request. Only `Required` uses narrative steps with manual `complete_step`, including explanations.
+
+Use `amend_plan` to replace remaining items and `block_plan` to report a blocker. The cursor advances one item at a time. Amendments retain completed items. Studio keeps permitted inspections available during review, including after the single allowed amendment. Read-backs do not move the finished cursor. Missing changes require an amendment. During final review, the runner also allows outstanding declared commands with normal approval, even after an amendment or at the 20-step limit. A blocker is a structured operation with a reason. Text in an answer cannot set the blocker.
 
 ## Outcomes
 
-The stop reason describes why the loop ended. The outcome describes what the runtime can establish. A direct answer is Answered. Tool work without declared checks is Unverified. A completed checklist alone proves no command ran.
+The stop reason describes why the loop ended. The outcome describes what the runtime can establish. A direct answer or successful inspection with only successful controls and no checks is Answered. Changes, commands and failed inspections without declared checks are Unverified if the run completes. A completed checklist alone proves no command ran.
 
 Use `Request.Requirements` to declare exact commands. The CLI accepts `--check "dotnet test"`. Studio reads one `/check command` per line at the beginning of the user's message. Attachments cannot declare checks. Requirements neither authorize nor execute commands.
 

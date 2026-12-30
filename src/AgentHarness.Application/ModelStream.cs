@@ -4,12 +4,17 @@ using AgentHarness.Ports.Outbound;
 
 namespace AgentHarness.Application;
 
-internal sealed class ModelStream(IModelProtocol protocol, bool textTools)
+internal sealed class ModelStream(IModelProtocol protocol, bool textTools, int maximum)
 {
     private readonly StringBuilder _text = new();
 
     private readonly List<Call> _calls = [];
-    private ModelFinish? _finish;
+    internal int Maximum => maximum;
+
+    internal ModelFinish? Finish
+    {
+        get; private set;
+    }
 
     internal int? Prompt
     {
@@ -26,13 +31,13 @@ internal sealed class ModelStream(IModelProtocol protocol, bool textTools)
         get; private set;
     }
 
-    internal void Append(Delta delta, int maximum)
+    internal void Append(Delta delta)
     {
         Received = true;
 
-        if (_finish is not (ModelFinish.Length or ModelFinish.Refusal or ModelFinish.Interrupted))
+        if (Finish is not (ModelFinish.Length or ModelFinish.Refusal or ModelFinish.Interrupted))
         {
-            _finish = delta.Finish ?? _finish;
+            Finish = delta.Finish ?? Finish;
         }
 
         textTools |= delta.TextTools;
@@ -73,7 +78,7 @@ internal sealed class ModelStream(IModelProtocol protocol, bool textTools)
 
     private Reason? Termination()
     {
-        Reason? failure = _finish switch
+        Reason? failure = Finish switch
         {
             ModelFinish.Length => Reason.OutputLimit,
             ModelFinish.Refusal => Reason.ModelRefusal,
@@ -87,7 +92,7 @@ internal sealed class ModelStream(IModelProtocol protocol, bool textTools)
 
     internal ModelResponse Complete(string objective)
     {
-        if (_finish == ModelFinish.TextFallback)
+        if (Finish == ModelFinish.TextFallback)
         {
             var fallback = new ModelResponse("", [], TextFallback: true);
 

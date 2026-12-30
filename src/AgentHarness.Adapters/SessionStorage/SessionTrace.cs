@@ -27,7 +27,9 @@ public sealed class SessionTrace : IExecutionObserver, IAsyncDisposable
             item.At,
             item.Kind,
             Characters = item.Detail.Length,
-            item.Metrics
+            item.Metrics,
+            item.AdmittedOutput,
+            item.ModelFinish
         });
 
         if (!_queue.Writer.TryWrite(line))

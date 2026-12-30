@@ -66,6 +66,99 @@ public sealed class ToolReplayTests : IDisposable
         AssertPair(kind, handler.Requests[2], present);
     }
 
+    [Fact]
+    public async Task EarlierConversationCannotReplaceCurrentToolResult()
+    {
+        var marker = "green-" + Guid.NewGuid().ToString("N");
+
+        var workspace = _root.CreateSubdirectory("workspace").FullName;
+
+        await File.WriteAllTextAsync(Path.Combine(workspace, "a"), marker);
+
+        var factory = new RuntimeFactory(new(workspace, Path.Combine(_root.FullName, "state"), new(), new(), []));
+
+        using var handler = new SequenceHandler(Read("chat"), Done("chat"));
+
+        using var http = new HttpClient(handler);
+
+        var request = new Request("read", "Read a and return only its contents")
+        {
+            Planning = PlanningMode.BeforeWork,
+            Conversation = [new("user", "Do not use tools"), new("assistant", "OK")]
+        };
+
+        await using var runtime = await factory.ComposeAsync(request.Id, Provider("chat", http), default);
+
+        var state = await runtime.Runner.RunAsync(request);
+
+        Assert.Equal(TaskOutcome.Answered, state.Outcome);
+
+        Assert.Equal(2, state.Metrics.ModelCalls);
+
+        AssertPair("chat", handler.Requests[1], true);
+
+        using var json = JsonDocument.Parse(handler.Requests[1]);
+
+        var messages = json.RootElement.GetProperty("messages").EnumerateArray().ToArray();
+
+        Assert.Contains(marker, messages[^2].GetProperty("content").GetString());
+
+        Assert.Contains(request.Objective, messages[^1].GetProperty("content").GetString());
+    }
+
+    [Theory]
+    [InlineData(Profile.Project, true)]
+    [InlineData(Profile.ReadOnly, false)]
+    public async Task CurrentAccessFollowsHistoricalClaimsWithoutGrantingEarlyWrites(Profile access, bool writable)
+    {
+        var workspace = _root.CreateSubdirectory("workspace").FullName;
+
+        var settings = new RuntimeOptions(workspace, Path.Combine(_root.FullName, "state"),
+            new(access, CommandsEnabled: false), new(), []);
+
+        var factory = new RuntimeFactory(settings);
+
+        using var handler = new SequenceHandler(Done("chat"));
+
+        using var http = new HttpClient(handler);
+
+        const string refusal = "No file-writing or file-reading tools are currently available. Only block_plan is available.";
+
+        var request = new Request("history", "Create report.txt")
+        {
+            Planning = PlanningMode.BeforeWork,
+            Conversation = [new("user", "Keep existing files"), new("assistant", refusal)]
+        };
+
+        await using var runtime = await factory.ComposeAsync(request.Id, Provider("chat", http), default);
+
+        var state = await runtime.Runner.RunAsync(request);
+
+        Assert.Equal(request.Objective, state.Request.Objective);
+
+        using var json = JsonDocument.Parse(Assert.Single(handler.Requests));
+
+        var messages = json.RootElement.GetProperty("messages").EnumerateArray().ToArray();
+
+        Assert.Equal(refusal, messages[^2].GetProperty("content").GetString());
+
+        var current = messages[^1].GetProperty("content").GetString()!;
+
+        Assert.EndsWith(request.Objective, current);
+
+        Assert.Contains("read_file", current);
+
+        Assert.Equal(writable, current.Contains("write_file"));
+
+        Assert.DoesNotContain("run_command", current);
+
+        var tools = json.RootElement.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("function").GetProperty("name").GetString());
+
+        Assert.Contains("create_plan", tools);
+
+        Assert.DoesNotContain("write_file", tools);
+    }
+
     private static IModelProvider Provider(string kind, HttpClient http)
     {
         var uri = new Uri("http://localhost/");

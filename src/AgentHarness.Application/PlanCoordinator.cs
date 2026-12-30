@@ -3,13 +3,13 @@ using AgentHarness.Domain;
 
 namespace AgentHarness.Application;
 
-internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents events, IModelProtocol protocol)
+internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents events, IModelProtocol protocol, IToolRegistry registry)
 {
     internal async Task<Reason?> ReviewAnswer(TaskPlan plan, string answer)
     {
         var current = session.Current;
 
-        if (current.Request.Planning == PlanningMode.BeforeWork && plan.Items.Length == 0 && current.History.IsEmpty)
+        if (TaskPlans.CanAnswerDirectly(current))
         {
             session.Apply(new PlanChanged(null));
 
@@ -26,6 +26,11 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
         }
 
         var reminder = plan.Items.Length == 0 ? RuntimeReminder.CreatePlan : RuntimeReminder.CompleteStep;
+
+        if (reminder == RuntimeReminder.CompleteStep && current.Request.Planning == PlanningMode.BeforeWork)
+        {
+            reminder = RuntimeReminder.PerformStep;
+        }
 
         if (session.Current.Reminder == reminder)
         {
@@ -116,7 +121,19 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
                 return result;
             }
 
+            bool automatic = session.Current.Request.Planning == PlanningMode.BeforeWork;
+
+            if (automatic && call.Name == BuiltinToolNames.CompleteStep)
+            {
+                throw new ArgumentException("Perform the current operation. It advances only on success.");
+            }
+
             var updated = TaskPlans.Apply(protocol, plan, session.RequestedCursor, call);
+
+            if (automatic)
+            {
+                OperationPlan.Validate(plan, updated, registry.Tools);
+            }
 
             session.Apply(new PlanChanged(updated));
 
@@ -134,13 +151,20 @@ internal sealed class PlanCoordinator(SessionCheckpoint session, SessionEvents e
 
         bool premature = plan.Items.Length == 0 && tool?.Effect != ToolEffect.Inspect;
 
-        bool restricted = plan.Reviewing && !SessionTools.IsRequiredCheck(session.Current, tool, protocol, call);
+        bool restricted = plan.Reviewing && !SessionTools.AllowedInReview(session.Current, tool, protocol, call);
 
         if (restricted || premature)
         {
-            var denied = new Output("Create a plan before work. During review use amend_plan for missing work.", OutputKind.Failure);
+            var denied = new Output("Plan changes and commands first. During review use amend_plan for missing work.", OutputKind.Failure);
 
             return denied;
+        }
+
+        if (!OperationPlan.Allows(session.Current, tool))
+        {
+            var mismatch = new Output("Perform the current planned operation first or amend_plan.", OutputKind.Failure);
+
+            return mismatch;
         }
 
         return null;

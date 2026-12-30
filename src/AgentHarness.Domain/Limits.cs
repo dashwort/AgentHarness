@@ -3,8 +3,11 @@ namespace AgentHarness.Domain;
 /// <summary>The resource limits for an agent session.</summary>
 public record Limits(int Turns = 20, int Actions = 32, int Tokens = 60_000,
     decimal? Cost = null, int Seconds = 300, int Retries = 2, int Repeats = 2, int Context = 8192,
-    int Output = 2048, int ToolChars = 1800, int CompactAt = 85, int CompactTo = 65)
+    int Output = Limits.DefaultOutput, int ToolChars = 1800, int CompactAt = 85, int CompactTo = 65)
 {
+    /// <summary>Default generation ceiling for one provider call.</summary>
+    public const int DefaultOutput = 4096;
+
     /// <summary>Applies request constraints without relaxing a host limit.</summary>
     public Limits Tighten(Limits? requested)
     {

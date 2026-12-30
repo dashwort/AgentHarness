@@ -21,6 +21,38 @@ public sealed class VerificationTests
     };
 
     [Theory]
+    [InlineData(ToolEffect.Inspect, ToolResultCode.Success, TaskOutcome.Answered)]
+    [InlineData(ToolEffect.Control, ToolResultCode.Success, TaskOutcome.Answered)]
+    [InlineData(ToolEffect.Inspect, ToolResultCode.Failure, TaskOutcome.Unverified)]
+    [InlineData(ToolEffect.Control, ToolResultCode.Denied, TaskOutcome.Unverified)]
+    [InlineData(ToolEffect.Write, ToolResultCode.Success, TaskOutcome.Unverified)]
+    [InlineData(ToolEffect.Command, ToolResultCode.Success, TaskOutcome.Unverified)]
+    [InlineData(ToolEffect.PrivateWrite, ToolResultCode.Success, TaskOutcome.Unverified)]
+    [InlineData(ToolEffect.Unknown, ToolResultCode.Success, TaskOutcome.Unverified)]
+    public void SuccessfulReadDoesNotHidePriorWork(ToolEffect effect, ToolResultCode result, TaskOutcome expected)
+    {
+        var first = Success with
+        {
+            Effect = effect,
+            Result = result
+        };
+
+        var read = Success with
+        {
+            Action = 2,
+            Effect = ToolEffect.Inspect
+        };
+
+        var state = new State(new("answer", "Read"), "", "", [], [], new())
+        {
+            Evidence = [first, read],
+            EvidenceStart = 1
+        };
+
+        Assert.Equal(expected, CompletionEvaluator.Evaluate(state, Reason.Completed));
+    }
+
+    [Theory]
     [InlineData(ToolEffect.Write, TaskOutcome.Partial)]
     [InlineData(ToolEffect.Unknown, TaskOutcome.Partial)]
     [InlineData(ToolEffect.Inspect, TaskOutcome.Verified)]

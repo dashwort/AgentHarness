@@ -76,7 +76,7 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
         bool exhausted = session.Current.Plan is { Reviewing: true, Recovered: true };
 
         if (exhausted && !PlanTool.IsBlock(call.Name) &&
-            !SessionTools.IsRequiredCheck(session.Current, tool, protocol, call))
+            !SessionTools.AllowedInReview(session.Current, tool, protocol, call))
         {
             var blocked = await plans.BlockPlan("Review still requires work after recovery: " + call.Name);
 
@@ -150,6 +150,13 @@ internal sealed class ActionDispatcher(SessionCheckpoint session, SessionEvents 
         var fact = history.Observe(call, protocol.Encode(call), output, elapsed, budget);
 
         session.Apply(await session.Workspace.ObserveAsync(session.Current, fact, session.Token));
+
+        var advanced = OperationPlan.Advance(session.Current);
+
+        if (advanced != null)
+        {
+            session.Apply(new PlanChanged(advanced));
+        }
 
         var stop = ReviewResult(output);
 

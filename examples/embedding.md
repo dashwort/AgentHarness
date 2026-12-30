@@ -1,8 +1,8 @@
 # Embed the runtime
 
-Reference AgentHarness.Composition, AgentHarness.Ports and AgentHarness.Domain at version `0.5.0` in a .NET 10 console application. Copy [Program.cs](Program.cs) into the application and run `dotnet run`.
+Reference AgentHarness.Composition, AgentHarness.Ports and AgentHarness.Domain at version `0.6.0` in a .NET 10 console application. Copy [Program.cs](Program.cs) into the application and run `dotnet run`.
 
-The example uses an offline model provider and a temporary read-only workspace. It reads one file, reloads the saved tool call, provider ID, receipt and evidence, checks the closed revision offline, then prints `Juniper914 (Unverified)`. The host supplied no verification requirements. The package smoke test compiles and runs this same example.
+The example uses an offline model provider and a temporary read-only workspace. It reads one file, reloads the saved tool call, provider ID, receipt and evidence, checks the closed revision offline, then prints `Juniper914 (Answered)`. The host supplied no verification requirements. The package smoke test compiles and runs this same example.
 
 For Ollama, replace the example provider with a configured connection. Use a model installed on your local server.
 

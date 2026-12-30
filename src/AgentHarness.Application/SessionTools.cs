@@ -14,7 +14,7 @@ public static class SessionTools
 
         if (state.Plan != null)
         {
-            var planned = PlanTool.Visible(state.Plan, visible);
+            var planned = PlanTool.Visible(state.Plan, visible, state.Request.Planning);
 
             if (state.Plan.Reviewing && CompletionEvaluator.Outstanding(state).Any())
             {
@@ -28,8 +28,13 @@ public static class SessionTools
         return visible;
     }
 
-    internal static bool IsRequiredCheck(State state, Tool? tool, IModelProtocol protocol, Call call)
+    internal static bool AllowedInReview(State state, Tool? tool, IModelProtocol protocol, Call call)
     {
+        if (state.Request.Planning == PlanningMode.BeforeWork && tool?.Effect == ToolEffect.Inspect)
+        {
+            return true;
+        }
+
         if (tool?.Registration.Purpose != ToolPurpose.Execute || tool.Effect != ToolEffect.Command)
         {
             return false;

@@ -43,6 +43,18 @@ public record Event(string Session, string Kind, string Detail = "")
         init;
     }
 
+    /// <summary>Gets the maximum output tokens admitted for the settled attempt.</summary>
+    public int? AdmittedOutput
+    {
+        get; init;
+    }
+
+    /// <summary>Gets the finish reason reported by the provider, if available.</summary>
+    public ModelFinish? ModelFinish
+    {
+        get; init;
+    }
+
     /// <summary>Gets the event creation time.</summary>
     public DateTimeOffset At
     {

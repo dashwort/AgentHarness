@@ -160,7 +160,7 @@ public sealed class AgentRunner(IModelProvider model, IToolSet registry,
 
         var events = new SessionEvents(session, observer);
 
-        var plans = new PlanCoordinator(session, events, protocol);
+        var plans = new PlanCoordinator(session, events, protocol, registry);
 
         var invocation = new ToolInvocation(session, registry, context, plans, protocol);
 

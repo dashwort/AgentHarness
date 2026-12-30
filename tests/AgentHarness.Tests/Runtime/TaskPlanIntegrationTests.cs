@@ -35,6 +35,75 @@ public class TaskPlanIntegrationTests
     }
 
     [Fact]
+    public async Task OptionalPlanAllowsAReadAndAnExactAnswer()
+    {
+        var tools = new RunnerCounter { Tools = [new("inspect", "read", Initial: true, Effect: ToolEffect.Inspect)] };
+
+        var model = new ScenarioModel(new(Call: new Call("inspect") { ProviderCallId = "prior" }), new("1"));
+
+        var protocol = new JsonModelProtocol();
+
+        var runner = new AgentRunner(model, tools, new RunnerStore(), protocol, new ContextManager(protocol));
+
+        var state = await runner.RunAsync(new("read", "Return the value only")
+        {
+            Planning = PlanningMode.BeforeWork,
+            Conversation = [new("user", "Do not use tools"), new("assistant", "OK")]
+        });
+
+        Assert.Equal(Reason.Completed, state.Stop);
+
+        Assert.Equal(TaskOutcome.Answered, state.Outcome);
+
+        Assert.Null(state.Plan);
+
+        Assert.Equal(2, model.Inputs.Count);
+
+        var messages = model.Inputs[1].Messages;
+
+        Assert.Equal("prior", messages[^3].Invocation?.ProviderCallId);
+
+        Assert.Contains("inspect ok:", messages[^2].Text);
+
+        Assert.Contains("Return the value only", messages[^1].Text);
+
+        Assert.DoesNotContain("enable the permitted tools", messages[^1].Text);
+    }
+
+    [Fact]
+    public async Task FailedInspectionStillRequiresAPlanAfterAnotherRead()
+    {
+        var model = new ScenarioModel(new(Call: new("read_file", """{"path":"missing"}""")),
+            new(Call: new("list_directory")), new("done"), new("done"));
+
+        var root = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            var tools = new Toolbox(root.FullName, new Skills([]), new Policy(root.FullName, new(Profile.Project)));
+
+            var protocol = new JsonModelProtocol();
+
+            var runner = new AgentRunner(model, tools, new RunnerStore(), protocol, new ContextManager(protocol));
+
+            var result = await runner.RunAsync(new("read", "Inspect")
+            {
+                Planning = PlanningMode.BeforeWork
+            });
+
+            Assert.Equal(Reason.PlanBlocked, result.Stop);
+
+            Assert.Equal(ToolResultCode.Success, result.Evidence[1].Result);
+
+            Assert.DoesNotContain("read-only questions directly", model.Inputs[2].Messages[0].Text);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
     public async Task ChatAnswersInOneTurnWithoutAPlan()
     {
         var state = await Run([new("Hello")], PlanningMode.BeforeWork);
@@ -200,6 +269,30 @@ public class TaskPlanIntegrationTests
     }
 
     [Fact]
+    public void ReviewExplainsHowToInspectWithoutInventingExtraRequirements()
+    {
+        var request = new Request("review", "Save a file")
+        {
+            Planning = PlanningMode.BeforeWork
+        };
+
+        var state = new State(request, "project", "model", [], [], new())
+        {
+            Plan = new TaskPlan(["write_file a"], 1)
+        };
+
+        var input = new ContextManager(new JsonModelProtocol()).Build(state, [], 4096).Input;
+
+        Assert.Contains("successful tool results", input.Messages[0].Text);
+
+        Assert.Contains("amend_plan", input.Messages[0].Text);
+
+        Assert.Contains("inspection", input.Messages[0].Text);
+
+        Assert.DoesNotContain("report only verified results", input.Messages[0].Text);
+    }
+
+    [Fact]
     public async Task AnswerTextCannotChangePlanStatus()
     {
         var result = await Run([new(Call: Create), new(Call: Done), new("BLOCKED: is a sample label.")]);
@@ -259,6 +352,163 @@ public class TaskPlanIntegrationTests
         Assert.Equal(1, state.Metrics.Denials);
 
         Assert.Contains("denied", state.Plan!.Blocker);
+    }
+
+    [Fact]
+    public async Task AmendmentCannotReplaceWorkWithInspectionOnly()
+    {
+        var amend = new Call("amend_plan", """{"steps":["list_directory ."]}""");
+
+        var state = await Run([new(Call: TwoFiles), new(Call: amend), new(Call: new("list_directory", """{"path":"."}""")),
+            new("done"), new("done")], PlanningMode.BeforeWork);
+
+        Assert.Equal(ToolResultCode.Failure, state.Evidence[1].Result);
+
+        Assert.Equal(Reason.PlanBlocked, state.Stop);
+    }
+
+    [Fact]
+    public async Task CanRecheckAfterEditingAndPlanSeveralEdits()
+    {
+        var start = new Call("create_plan", """{"steps":["run_command test","edit_file a","read_file a","edit_file a","run_command test"]}""");
+
+        var state = await Run([new(Call: start), new(Call: new("block_plan", """{"reason":"waiting"}"""))],
+            PlanningMode.BeforeWork);
+
+        Assert.Equal(ToolResultCode.Success, state.Evidence[0].Result);
+
+        Assert.NotNull(state.Evidence[0].ActionKey);
+    }
+
+    [Theory]
+    [InlineData("list_directory", "{}")]
+    [InlineData("search_content", "{\"query\":\"example\"}")]
+    public async Task OmittedProjectRootMatchesPlannedRoot(string tool, string arguments)
+    {
+        var plan = new Call("create_plan", Wire.Encode(new
+        {
+            steps = new[] { tool + " ." }
+        }));
+
+        var state = await Run([new(Call: plan), new(Call: new(tool, arguments)), new("done")], PlanningMode.BeforeWork);
+
+        Assert.Equal(ToolResultCode.Success, state.Evidence[1].Result);
+
+        Assert.Equal(1, state.Plan!.Cursor);
+
+        Assert.Equal(Reason.Completed, state.Stop);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReviewAllowsReadBackWithoutReopeningWrites(bool amended)
+    {
+        var start = new Call("create_plan", """{"steps":["write_file a"]}""");
+
+        var amend = new Call("amend_plan", """{"steps":["write_file b"]}""");
+
+        var read = new Call("read_file", """{"path":"a"}""");
+
+        Delta[] replies = [new(Call: start), new(Call: FirstFile)];
+
+        if (amended)
+        {
+            replies = [.. replies, new(Call: amend), new(Call: SecondFile)];
+        }
+
+        var state = await Run([.. replies, new(Call: read), new("done")], PlanningMode.BeforeWork);
+
+        Assert.Equal(Reason.Completed, state.Stop);
+
+        Assert.Equal(ToolResultCode.Success, state.Evidence[^1].Result);
+
+        Assert.Contains("first", state.Evidence[^1].ResultText);
+
+        Assert.True(state.Plan!.Reviewing);
+
+        Assert.Equal(amended, state.Plan.Recovered);
+    }
+
+    [Fact]
+    public async Task ReviewStillRejectsUnplannedEffects()
+    {
+        var state = await Run([new(Call: TwoFiles), new(Call: FirstFile), new(Call: SecondFile),
+            new(Call: Command), new(Call: FirstFile), new("done")], PlanningMode.BeforeWork);
+
+        Assert.Equal(2, state.Plan!.Cursor);
+
+        Assert.Equal(0, state.Metrics.Denials);
+
+        Assert.Equal(ToolResultCode.Failure, state.Evidence[3].Result);
+
+        Assert.Equal(ToolResultCode.Failure, state.Evidence[4].Result);
+    }
+
+    private static readonly Call TwoFiles = new("create_plan", """{"steps":["write_file a","write_file b"]}""");
+
+    private static readonly Call FirstFile = new("write_file", """{"path":"a","content":"first"}""");
+
+    private static readonly Call SecondFile = new("write_file", """{"path":"b","content":"second"}""");
+
+    [Fact]
+    public async Task ProgressRequiresMatchingSuccessfulWork()
+    {
+        var state = await Run([new(Call: TwoFiles), new(Call: Done), new(Call: SecondFile), new(Call: new("list_directory")),
+            new("finished"), new("finished")], PlanningMode.BeforeWork);
+
+        Assert.Equal(0, state.Plan!.Cursor);
+
+        Assert.Equal(Reason.PlanBlocked, state.Stop);
+
+        Assert.DoesNotContain(state.Evidence, item => item.Effect == ToolEffect.Write && item.Result == ToolResultCode.Success);
+    }
+
+    [Fact]
+    public async Task OrderedWritesAdvanceWithoutManualCompletionOrReplay()
+    {
+        var state = await Run([new(Call: TwoFiles), new(Call: FirstFile), new(Call: SecondFile), new("finished")],
+            PlanningMode.BeforeWork);
+
+        Assert.Equal(Reason.Completed, state.Stop);
+
+        Assert.Equal(2, state.Plan!.Cursor);
+
+        Assert.Equal(TaskOutcome.Unverified, state.Outcome);
+
+        Assert.Equal(["a", "b"], state.Evidence.Where(item => item.Effect == ToolEffect.Write).Select(item => item.Resource));
+
+        Assert.All(state.Evidence, item => Assert.Equal(ToolResultCode.Success, item.Result));
+    }
+
+    [Fact]
+    public async Task FailedWriteCannotBeMarkedComplete()
+    {
+        var edit = new Call("edit_file", """{"path":"a","old":"missing","new":"after"}""");
+
+        var start = new Call("create_plan", """{"steps":["edit_file a"]}""");
+
+        var state = await Run([new(Call: start), new(Call: edit), new(Call: Done), new("done"), new("done")],
+            PlanningMode.BeforeWork);
+
+        Assert.Equal(0, state.Plan!.Cursor);
+
+        Assert.NotEqual(Reason.Completed, state.Stop);
+    }
+
+    [Fact]
+    public async Task AmendCannotRepeatCompletedWork()
+    {
+        var repeat = new Call("amend_plan", """{"steps":[" write_file a "]}""");
+
+        var state = await Run([new(Call: TwoFiles), new(Call: FirstFile), new(Call: repeat), new(Call: SecondFile),
+            new("finished")], PlanningMode.BeforeWork);
+
+        Assert.Equal(ToolResultCode.Failure, state.Evidence[2].Result);
+
+        Assert.Equal(["write_file a", "write_file b"], state.Plan!.Items);
+
+        Assert.Equal(2, state.Plan.Cursor);
     }
 
     private static readonly Call Create = new("create_plan", """{"steps":["Inspect"]}""");

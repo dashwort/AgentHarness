@@ -162,6 +162,7 @@ public static class SessionTransitions
             ActionObserved result => Record(state, result),
             EffectUncertain unknown => state with { PendingDetail = TextBudget.Clip(unknown.Detail, 800) },
             InstructionsSelected scope => state with { InstructionFiles = scope.Files },
+            PlanChanged plan when state.Request.Planning == PlanningMode.BeforeWork => state with { Plan = plan.Plan },
             PlanChanged plan => state with { Plan = plan.Plan, LastAction = null, Repeated = 0 },
             GuidanceRequested reminder => state with { Unresolved = reminder.Text, Reminder = reminder.Reminder },
             WorkBlocked block => Block(state, block.Reason),

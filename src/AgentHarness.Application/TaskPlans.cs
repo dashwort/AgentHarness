@@ -6,6 +6,23 @@ namespace AgentHarness.Application;
 /// <summary>Changes only the unfinished portion of a task.</summary>
 public static class TaskPlans
 {
+    internal static bool CanAnswerDirectly(State state)
+    {
+        if (state.Request.Planning != PlanningMode.BeforeWork || state.Plan is not { Items.Length: 0, Blocker: null })
+        {
+            return false;
+        }
+
+        bool eligible = state.Pending == null && state.Metrics.Denials <= state.AcknowledgedDenials &&
+            CompletionEvaluator.OnlySuccessfulInspections(state);
+
+        bool optional = state.History.IsEmpty || state.Request.Requirements.IsEmpty;
+
+        bool allowed = eligible && optional;
+
+        return allowed;
+    }
+
     /// <summary>Creates an empty checklist.</summary>
     public static TaskPlan Create()
     {

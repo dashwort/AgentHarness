@@ -93,6 +93,44 @@ public sealed class ContinuationTests : IDisposable
     }
 
     [Fact]
+    public async Task ResumeContinuesWithNextOperationWithoutRepeatingTheFirst()
+    {
+        var factory = new RuntimeFactory(Settings);
+
+        var plan = new Delta(Call: new("create_plan", """{"steps":["write_file a","write_file b"]}"""));
+
+        var model = new ScenarioModel(plan, new(Call: new("write_file", """{"path":"a","content":"one"}""")));
+
+        State partial;
+
+        await using (var first = await factory.ComposeAsync("job", model, default))
+        {
+            partial = await first.Runner.RunAsync(new("job", "Create two files", new(Turns: 2))
+            {
+                Planning = PlanningMode.BeforeWork
+            });
+
+            Assert.Equal(Reason.TurnLimit, partial.Stop);
+
+            Assert.Equal(1, partial.Plan!.Cursor);
+
+            Assert.DoesNotContain(model.Inputs[1].Tools, tool => tool.Name == "complete_step");
+        }
+
+        var next = new ScenarioModel(new(Call: new("write_file", """{"path":"b","content":"two"}""")), new("done"));
+
+        await using var second = await factory.ComposeAsync("job", next, default);
+
+        var decision = new RecoveryDecision(RecoveryAction.Extend, Turns: 2).For(partial, "continue");
+
+        var final = await second.Runner.RecoverAsync("job", decision);
+
+        Assert.Equal(2, final.Plan!.Cursor);
+
+        Assert.Equal(["a", "b"], final.Evidence.Where(item => item.Effect == ToolEffect.Write).Select(item => item.Resource));
+    }
+
+    [Fact]
     public async Task FullRecoveredPlanCanVerifyWithoutReplayingWork()
     {
         var steps = Enumerable.Range(1, 19).Select(number => "step " + number).ToArray();

@@ -13,6 +13,68 @@ public sealed class AttemptSettlementTests
     private static readonly Uri Endpoint = new("http://localhost");
 
     [Fact]
+    public void NewDefaultsRespectSmallerWindowsAndSavedLimits()
+    {
+        var limits = new Limits();
+
+        Assert.Equal(4096, limits.Output);
+
+        Assert.Equal(limits.Output, new ModelProfile().Output);
+
+        var budget = new AttemptBudget(limits, new(Window: 2048), 500);
+
+        Assert.Equal(1548, budget.Admit(new(), limits.Output).Output);
+
+        Assert.Equal(256, limits.Tighten(new(Output: 256)).Output);
+
+        Assert.Equal(2048, limits.OnResume(new(Output: 2048), new(Output: 2048)).Output);
+    }
+
+    [Fact]
+    public async Task LengthWithoutUsageChargesTheAdmissionAndTracesTheFinish()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            await RecordLength(folder.FullName);
+
+            var rows = File.ReadAllLines(Path.Combine(folder.FullName, "trace.jsonl"));
+
+            using var usage = JsonDocument.Parse(Assert.Single(rows, row => row.Contains("\"usage\"")));
+
+            Assert.Equal(71, usage.RootElement.GetProperty("admittedOutput").GetInt32());
+
+            Assert.Equal("Length", usage.RootElement.GetProperty("modelFinish").GetString());
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    private static async Task RecordLength(string folder)
+    {
+        var delta = new Delta(InputTokens: 13) { Finish = ModelFinish.Length };
+
+        var protocol = new JsonModelProtocol();
+
+        var model = new ScenarioModel(delta);
+
+        await using var trace = new AgentHarness.Adapters.SessionStorage.SessionTrace(folder);
+
+        var runner = new AgentRunner(model, new RunnerCounter(), new RunnerStore(), protocol, new ContextManager(protocol), trace);
+
+        var state = await runner.RunAsync(new("length", "reply", new(Tokens: 5000, Output: 71, Retries: 0)));
+
+        Assert.Equal(Reason.OutputLimit, state.Stop);
+
+        Assert.Equal(71, state.Metrics.OutputTokens);
+
+        Assert.Equal(1, state.Metrics.EstimatedAttempts);
+    }
+
+    [Fact]
     public async Task RetryUsesRemainingOutputAllowanceOnly()
     {
         const string partial = """{"message":{"content":"lost"},"done":false,"prompt_eval_count":100,"eval_count":6}""";
