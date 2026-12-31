@@ -118,6 +118,24 @@ public record State(Request Request, string Permissions, string Model, Immutable
 
     private bool NeedsDecision => Stop is Reason.ActionDenied or Reason.PlanBlocked or Reason.AmbiguousAction;
 
+    /// <summary>Whether a confirmed inspection can continue without a workspace review.</summary>
+    public bool CanResumeWithoutReview
+    {
+        get
+        {
+            if (!CanResume || PendingOperation != null || !Request.Requirements.IsEmpty)
+            {
+                return false;
+            }
+
+            bool observed = Evidence.Any(item => item.Effect == ToolEffect.Inspect);
+
+            bool safe = observed && CompletionEvaluator.OnlySuccessfulInspections(this);
+
+            return safe;
+        }
+    }
+
     /// <summary>Whether retrying incomplete work could repeat a change.</summary>
     public bool RequiresWorkspaceReview => Pending != null || HasChangesToReview;
 

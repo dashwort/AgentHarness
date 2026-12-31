@@ -5,27 +5,26 @@ internal sealed class RunnerPaths
 {
     internal RunnerPaths(bool shell, string? executablePath)
     {
-        string path = executablePath ?? Environment.GetEnvironmentVariable("PATH") ?? "";
-
-        if (shell)
+        if (!shell)
         {
-            if (!OperatingSystem.IsWindows())
-            {
-                Shell = Executable("/bin/sh");
-
-                return;
-            }
-
-            Shell = Resolve("pwsh", path);
-
-            if (Shell == null && executablePath == null)
-            {
-                string system = Environment.SystemDirectory;
-
-                Shell = Executable(Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe"));
-            }
+            return;
         }
 
+        if (!OperatingSystem.IsWindows())
+        {
+            Shell = Executable("/bin/sh");
+
+            return;
+        }
+
+        string path = executablePath ?? Environment.GetEnvironmentVariable("PATH") ?? "";
+
+        Shell = Resolve("pwsh.exe", path);
+
+        if (Shell == null && executablePath == null)
+        {
+            Shell = Executable(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"));
+        }
     }
 
     internal string? Shell
@@ -37,11 +36,6 @@ internal sealed class RunnerPaths
 
     private static string? Resolve(string program, string path)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            program += ".exe";
-        }
-
         foreach (string entry in path.Split(Path.PathSeparator))
         {
             string folder = entry.Trim('"');

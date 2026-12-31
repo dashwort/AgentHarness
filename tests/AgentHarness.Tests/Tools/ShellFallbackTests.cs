@@ -10,7 +10,7 @@ namespace AgentHarness.Tests.Tools;
 public sealed class ShellFallbackTests
 {
     [Fact]
-    public async Task WindowsWithoutPwshCanStillRunApprovedCommands()
+    public async Task WindowsWithoutPwshCanStillRunFullAccessCommands()
     {
         if (!OperatingSystem.IsWindows())
         {
