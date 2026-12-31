@@ -9,11 +9,20 @@ internal sealed class RunnerPaths
 
         if (shell)
         {
-            Shell = Resolve("pwsh", path);
-
             if (!OperatingSystem.IsWindows())
             {
                 Shell = Executable("/bin/sh");
+
+                return;
+            }
+
+            Shell = Resolve("pwsh", path);
+
+            if (Shell == null && executablePath == null)
+            {
+                string system = Environment.SystemDirectory;
+
+                Shell = Executable(Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe"));
             }
         }
 
